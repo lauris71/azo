@@ -53,7 +53,9 @@ value_string (unsigned int type, const AZValue *val, unsigned char *buf, unsigne
 		snprintf ((char *) buf, buflen, "?");
 		return (const char *) buf;
 	}
-	az_instance_to_string (impl, az_value_get_inst (impl, val), buf, buflen);
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst (impl, val, &content_impl);
+	az_instance_to_string (content_impl, content_inst, buf, buflen);
 	buf[buflen - 1] = 0;
 	return (const char *) buf;
 }

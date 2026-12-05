@@ -90,14 +90,14 @@ azo_var_list_set(AZOVariableList *list, AZString *name, unsigned int pos, const 
 	if (node) {
 		node->var.pos = pos;
 		if (const_value && const_value->impl) {
-			az_packed_value_copy(&node->var.const_value, const_value);
+			az_packed_value_copy(&node->var.const_value, const_value->impl, &const_value->v);
 		} else {
 			az_packed_value_clear(&node->var.const_value);
 		}
 	} else {
 		list = azo_var_list_prepend(list, name, pos);
 		if (const_value && const_value->impl) {
-			az_packed_value_copy(&list->var.const_value, const_value);
+			az_packed_value_copy(&list->var.const_value, const_value->impl, &const_value->v);
 		} else {
 			az_packed_value_clear(&list->var.const_value);
 		}
@@ -164,7 +164,7 @@ azo_var_list_duplicate(AZOVariableList *list)
 	for (AZOVariableList *v = list; v; v = v->next) {
 		assert(v->var.name != NULL);
 		result = azo_var_list_prepend(result, v->var.name, v->var.pos);
-		az_packed_value_copy(&result->var.const_value, &v->var.const_value);
+		az_packed_value_copy(&result->var.const_value, v->var.const_value.impl, &v->var.const_value.v);
 		result->var.flags = v->var.flags;
 	}
 	return result;

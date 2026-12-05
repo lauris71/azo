@@ -168,10 +168,10 @@ test_function(void)
     AZValue vals[16];
 
     arg_impls[0] = AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM);
-    az_value_set_from_inst(AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM), &vals[0], bostream);
+    az_value_set_raw(AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM), &vals[0], bostream);
     arg_vals[0] = &vals[0];
     arg_impls[1] = AZ_IMPL_FROM_TYPE(AZ_TYPE_OS_OUTPUT_STREAM);
-    az_value_set_from_inst(AZ_IMPL_FROM_TYPE(AZ_TYPE_OS_OUTPUT_STREAM), &vals[1], osostream);
+    az_value_set_raw(AZ_IMPL_FROM_TYPE(AZ_TYPE_OS_OUTPUT_STREAM), &vals[1], osostream);
     arg_vals[1] = &vals[1];
 	arg_impls[2] = AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32);
 	vals[2].int32_v = 31;
@@ -790,8 +790,8 @@ test_object_get_type (void)
 	return type;
 }
 
-static unsigned int
-test_object_to_string(const AZImplementation *impl, void *inst, uint8_t *d, unsigned int d_len)
+static int64_t
+test_object_to_string(const AZImplementation *impl, void *inst, uint8_t *d, uint64_t d_len)
 {
     TestObject *tobj = (TestObject *) inst;
     if (!tobj->text) return arikkei_strncpy(d, d_len, (const uint8_t *) "null");

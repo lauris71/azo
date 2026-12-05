@@ -75,7 +75,7 @@ azo_datablock_set(AZODataBlock *block, unsigned int idx, const AZImplementation 
                 az_reference_ref(entry->val.reference);
             }
         } else {
-            az_value_set_from_inst_autobox(impl, &entry->val, AZ_VALUE_MAX_SIZE, inst);
+            az_value_set(impl, &entry->impl, &entry->val, AZ_VALUE_MAX_SIZE, inst);
         }
     }
     entry->flags |= AZO_DATABLOCK_FLAG_SET | (flags & AZO_DATABLOCK_FLAG_FINAL);
@@ -142,7 +142,9 @@ azo_datablock_print(AZODataBlock *block, FILE *ofs)
                 continue;
             }
             uint8_t c[256];
-            az_instance_to_string(entry->impl, az_value_get_inst(entry->impl, &entry->val), c, sizeof(c));
+            const AZImplementation *content_impl;
+            void *content_inst = az_value_get_inst(entry->impl, &entry->val, &content_impl);
+            az_instance_to_string(content_impl, content_inst, c, sizeof(c));
             fprintf(ofs, "%s\n", c);
         } else {
             fprintf(ofs, "null\n");

@@ -34,7 +34,6 @@ static const AZFunctionSignature *compiled_function_signature(const AZFunctionIm
 static int compiled_function_invoke(const AZFunctionImplementation *impl, void *inst, unsigned int n_args, AZStoreElement args[], AZValue data[], const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx);
 
 // Method implementations
-static unsigned int compiled_function_call_list (const AZImplementation **arg_impls, const AZValue **arg_vals, const AZImplementation **ret_impl, AZValue64 *ret_val, AZContext *ctx);
 
 enum {
 	/* Functions */

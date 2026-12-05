@@ -37,6 +37,22 @@ extern "C" {
 /* Exceptions masked (suppressed) by default */
 #define AZO_INTR_DEFAULT_MASK (AZO_INTR_CHANGE_OF_PRECISION_MASK | AZO_INTR_NOT_FINITE_MASK)
 
+/* 64-byte (impl, value) scratch buffer (the az packed value is 16-byte); the
+ * scratch is filled with the az_value_ methods directly at 64-byte capacity */
+typedef struct {
+	union {
+		struct {
+			const AZImplementation *impl;
+			uint64_t filler;
+			AZValue64 v;
+		};
+		struct {
+			AZPackedValue packed_val;
+			uint8_t data[48];
+		};
+	};
+} AZOValue64;
+
 /* Frame base: the first element of the frame (may be end of stack) plus the
  * data high-water mark at frame entry (rewind restores both) */
 typedef struct _AZOFrameBase {
@@ -60,7 +76,7 @@ struct _AZOInterpreter {
 	uint32_t flags;
 	/* Scratch area */
 	/* vals[0] is used to store return value */
-	AZPackedValue64 vals[2];
+	AZOValue64 vals[2];
 };
 
 struct _AZOInterpreterCtx {

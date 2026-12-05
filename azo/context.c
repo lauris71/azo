@@ -63,7 +63,7 @@ def_copy_value (void *dst, const void *src)
 	AZPackedValue *dst_val = (AZPackedValue *) dst;
 	AZPackedValue *src_val = (AZPackedValue *) src;
 	/* Dict reallocation initializes to zero so we can safely copy */
-	az_packed_value_copy(dst_val, src_val);
+	az_packed_value_copy(dst_val, src_val->impl, &src_val->v);
 }
 
 static void
@@ -190,7 +190,7 @@ azo_context_set_exception_value(AZOContext *ctx, unsigned int type, AZString *ms
 		AZString *name = azo_context_get_exception_name(ctx, type);
 		ctx->az_ctx.exc.msg = az_string_new((name) ? (const uint8_t *) name->str : (const uint8_t *) "Unknown exception");
 	}
-	if (payload) az_packed_value_copy(&ctx->exc_payload, payload);
+	if (payload) az_packed_value_copy(&ctx->exc_payload, payload->impl, &payload->v);
 	ctx->exc_ip = ipc;
 }
 
@@ -232,7 +232,7 @@ azo_context_define(AZOContext *ctx, AZString *key, const AZImplementation *impl,
 	arikkei_return_val_if_fail (inst != NULL, 0);
 	if (arikkei_dict_exists(&ctx->priv->definitions, &key)) return 0;
 	AZPackedValue val = {0};
-	az_packed_value_set_autobox(&val, impl, inst);
+	if (az_packed_value_set(&val, impl, inst) != AZ_OK) return 0;
 	arikkei_dict_insert(&ctx->priv->definitions, &key, &val);
 	az_packed_value_clear(&val);
 	return 1;
@@ -261,7 +261,11 @@ azo_context_lookup (AZOContext *ctx, AZString *key, AZValue *val, unsigned int s
 	arikkei_return_val_if_fail (val != NULL, 0);
 	const AZPackedValue *pval = (const AZPackedValue *) arikkei_dict_lookup(&ctx->priv->definitions, &key);
 	if (!pval) return NULL;
-	return az_value_copy_autobox(pval->impl, val, &pval->v, size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (pval->impl, &result, val, size, &pval->v) != AZ_OK) return NULL;
+		return result;
+	};
 }
 
 const AZImplementation *

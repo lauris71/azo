@@ -191,7 +191,7 @@ azo_exception_set_context(AZOContext *ctx, const AZOException *exception)
     assert(!ctx->az_ctx.exc.type);
     ctx->az_ctx.exc = exception->az_exc;
     if (ctx->az_ctx.exc.msg) az_string_ref(ctx->az_ctx.exc.msg);
-    az_packed_value_copy(&ctx->exc_payload, &exception->payload);
+    az_packed_value_copy(&ctx->exc_payload, exception->payload.impl, &exception->payload.v);
     ctx->exc_ip = exception->ip;
     if (exception->stack_trace) {
         const AZOStackTrace *trace = exception->stack_trace;

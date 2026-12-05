@@ -509,10 +509,13 @@ azo_node_print (AZONode *expr, FILE *ofs)
 		fprintf (ofs, " ");
 		azo_node_print (expr->children->next, ofs);
 		break;
-	case AZO_TERM_CONSTANT:
-		az_instance_to_string(expr->value.impl, az_value_get_inst(expr->value.impl, &expr->value.v), b, 1024);
+	case AZO_TERM_CONSTANT: {
+		const AZImplementation *content_impl;
+		void *content_inst = az_value_get_inst(expr->value.impl, &expr->value.v, &content_impl);
+		az_instance_to_string(content_impl, content_inst, b, 1024);
 		fprintf (ofs, "%s ", b);
 		break;
+	}
 	case AZO_TERM_VARIABLE:
 		fprintf (ofs, "##VAR(%u/%u) ", expr->term.type, expr->term.subtype);
 		azo_node_print_list (expr->children, ofs, " ");
@@ -660,6 +663,7 @@ const char *expr_names[] = {
 	"LIST",
 	"REFERENCE",
 	"LITERAL_ARRAY",
+	"LITERAL_MAP",
 	"CAST",
 
 	"SUFFIX",
@@ -713,7 +717,8 @@ get_value_str(AZONode *node, uint8_t *d, unsigned int dlen)
 		return arikkei_strncpy(d, dlen, (const uint8_t *) "NONE");
 	}
 	void *inst;
-	const AZImplementation *impl = az_value_get_inst_autobox(node->value.impl, &node->value.v, &inst);
+	const AZImplementation *impl;
+	inst = az_value_get_inst(node->value.impl, &node->value.v, &impl);
 	if (AZ_IMPL_TYPE(impl) == AZ_TYPE_STRING) {
 		return snprintf((char *) d, dlen, "\"%s\"", node->value.v.string->str);
 	}

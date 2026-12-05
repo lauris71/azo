@@ -170,7 +170,7 @@ test_language(void)
 	const AZValue *arg_vals[16];
     AZValue vals[16];
     arg_impls[0] = AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM);
-    az_value_set_from_inst(AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM), &vals[0], bostream);
+    az_value_set_raw(AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM), &vals[0], bostream);
     arg_vals[0] = &vals[0];
 	const char *arg_names[] = {"ofs"};
 
@@ -302,7 +302,7 @@ test_language(void)
         azo_context_set_exception(ctx, AZO_EXCEPTION_INTEGER_OVERFLOW, (const uint8_t *) "custom boom", NULL);
         AZPackedValue payload = { AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32), 0 };
         payload.v.int32_v = 42;
-        az_packed_value_copy(&ctx->exc_payload, &payload);
+        az_packed_value_copy(&ctx->exc_payload, payload.impl, &payload.v);
         AZOException *exc = azo_exception_new(ctx);
         const char *src =
         "throw e;\n"
@@ -311,7 +311,7 @@ test_language(void)
         AZValue ret_val;
         const AZImplementation *e_impls[1] = { AZ_IMPL_FROM_TYPE(AZO_TYPE_EXCEPTION) };
         AZValue e_vals[1];
-        az_value_set_from_inst(AZ_IMPL_FROM_TYPE(AZO_TYPE_EXCEPTION), &e_vals[0], exc);
+        az_value_set_raw(AZ_IMPL_FROM_TYPE(AZO_TYPE_EXCEPTION), &e_vals[0], exc);
         const AZValue *e_val_ptrs[1] = { &e_vals[0] };
         const char *e_names[] = {"e"};
         TEST_ASSERT(test_program(ctx, src, 1, e_names, e_impls, e_val_ptrs, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);

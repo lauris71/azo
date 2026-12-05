@@ -137,6 +137,9 @@ azo_code_write_CLEAR_FRAME (AZOCode *code, unsigned int pos, unsigned int count,
 static inline void
 azo_code_write_ROLL (AZOCode *code, unsigned int pos, const AZONode *expr)
 {
+	if (pos == 0) {
+		return;
+	}
 	azo_code_write_ic_u32(code, AZO_TC_ROLL, pos, expr);
 }
 

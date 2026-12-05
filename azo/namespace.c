@@ -28,7 +28,7 @@ static unsigned int namespace_contains_key (const AZMapImplementation *map_impl,
 
 const AZImplementation *namespace_lookup (const AZAttribDictImplementation *attrd_impl, AZAttribDict *attrd_inst, const AZString *key, AZValue *val, int size, unsigned int *flags);
 
-unsigned int namespace_set (const AZAttribDictImplementation *attrd_impl, AZAttribDict *attrd_inst, AZString *key, const AZImplementation *impl, void *inst, unsigned int flags);
+int namespace_set (const AZAttribDictImplementation *attrd_impl, AZAttribDict *attrd_inst, AZString *key, const AZImplementation *impl, void *inst, unsigned int flags);
 
 static unsigned int azo_namespace_type = 0;
 static AZONamespaceClass *azo_namespace_class;
@@ -81,7 +81,7 @@ namespace_contains (const AZCollectionImplementation *coll_impl, AZCollection *c
 	AZONamespace *nspace = (AZONamespace *) coll_inst;
 	for (i = 0; i < nspace->size; i++) {
 		if (nspace->entries[i].val.impl != impl) continue;
-		if (az_value_equals_instance (impl, &nspace->entries[i].val.v.value, inst)) return 1;
+		if (az_value_is_identical_to_inst (impl, &nspace->entries[i].val.v, impl, inst)) return 1;
 	}
 	return 0;
 }
@@ -111,7 +111,11 @@ namespace_get_element (const AZCollectionImplementation *coll_impl, AZCollection
 {
 	AZONamespace *nspace = (AZONamespace *) coll_inst;
 	uint32_t idx = iter->uint32_v;
-	return az_value_copy_autobox(nspace->entries[idx].val.impl, val, &nspace->entries[idx].val.v.value, size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (nspace->entries[idx].val.impl, &result, val, size, &nspace->entries[idx].val.v) != AZ_OK) return NULL;
+		return result;
+	};
 }
 
 const AZImplementation *
@@ -122,32 +126,38 @@ namespace_lookup (const AZAttribDictImplementation *attrd_impl, AZAttribDict *at
 	for (i = 0; i < nspace->size; i++) {
 		if (nspace->entries[i].key == key) {
 			*flags = nspace->entries[i].flags;
-			return az_value_copy_autobox (nspace->entries[i].val.impl, val, &nspace->entries[i].val.v.value, size);
+			{
+		const AZImplementation *result;
+		if (az_value_copy (nspace->entries[i].val.impl, &result, val, size, &nspace->entries[i].val.v) != AZ_OK) return NULL;
+		return result;
+	}
 		}
 	}
 	*flags = 0;
 	return 0;
 }
 
-unsigned int
+int
 namespace_set (const AZAttribDictImplementation *attrd_impl, AZAttribDict *attrd_inst, AZString *key, const AZImplementation *impl, void *inst, unsigned int flags)
 {
 	unsigned int i;
 	AZONamespace *nspace = (AZONamespace *) attrd_inst;
 	for (i = 0; i < nspace->size; i++) {
-		arikkei_return_val_if_fail (nspace->entries[i].key != key, 0);
+		/* Definitions are final once set */
+		if (nspace->entries[i].key == key) return AZ_VALUE_IS_FINAL;
 	}
 	if (nspace->size >= nspace->allocated_size) {
 		nspace->allocated_size = nspace->allocated_size << 1;
 		nspace->entries = (AZONamespaceEntry *) realloc (nspace->entries, nspace->allocated_size * sizeof (AZONamespaceEntry));
 	}
+	AZPackedValue nval = {0};
+	if (az_packed_value_set (&nval, impl, inst) != AZ_OK) return AZ_OUT_OF_MEMORY;
 	az_string_ref (key);
 	nspace->entries[nspace->size].key = key;
 	nspace->entries[nspace->size].flags = flags;
-	nspace->entries[nspace->size].val.impl = impl;
-	az_packed_value_set_from_impl_instance (&nspace->entries[nspace->size].val.packed_val, impl, inst);
+	nspace->entries[nspace->size].val = nval;
 	nspace->size += 1;
-	return 1;
+	return AZ_OK;
 }
 
 const AZImplementation *
@@ -157,41 +167,40 @@ azo_namespace_lookup(AZONamespace *nspace, const AZString *key, AZValue *val, un
 	return az_attrib_dict_lookup(&azo_namespace_class->attrd_impl, (AZAttribDict *) nspace, key, val, size, &flags);
 }
 
-unsigned int
+int
 azo_namespace_define (AZONamespace *nspace, AZString *key, const AZImplementation *impl, void *inst)
 {
 	return az_attrib_dict_set (&azo_namespace_class->attrd_impl, (AZAttribDict *) nspace, key, impl, inst, AZ_ATTRIB_ARRAY_IS_FINAL);
 }
 
-unsigned int
+int
 azo_namespace_define_by_str (AZONamespace *nspace, const unsigned char *key, const AZImplementation *impl, void *inst)
 {
-	unsigned int result;
 	AZString *str = az_string_new (key);
-	result = azo_namespace_define (nspace, str, impl, inst);
+	int result = azo_namespace_define (nspace, str, impl, inst);
 	az_string_unref (str);
 	return result;
 }
 
-unsigned int
+int
 azo_namespace_define_by_type (AZONamespace *nspace, AZString *key, unsigned int type, void *inst)
 {
 	return azo_namespace_define (nspace, key, (const AZImplementation *) az_type_get_class (type), inst);
 }
 
-unsigned int
+int
 azo_namespace_define_by_str_type (AZONamespace *nspace, const unsigned char *key, unsigned int type, void *inst)
 {
 	return azo_namespace_define_by_str (nspace, key, ( const AZImplementation *) az_type_get_class (type), inst);
 }
 
-unsigned int
+int
 azo_namespace_define_class (AZONamespace *nspace, AZString *key, unsigned int type)
 {
 	return azo_namespace_define_by_type (nspace, key, AZ_TYPE_CLASS, az_type_get_class (type));
 }
 
-unsigned int
+int
 azo_namespace_define_class_by_str (AZONamespace *nspace, const unsigned char *key, unsigned int type)
 {
 	return azo_namespace_define_by_str_type (nspace, key, AZ_TYPE_CLASS, az_type_get_class (type));

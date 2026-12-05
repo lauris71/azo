@@ -1828,4 +1828,31 @@ test_parser(void)
         azo_parser_release(&parser);
         az_object_unref((AZObject *) src);
     }
+    /* Map literal: {k: v} produces LITERAL_MAP, {:} is the empty map, {a, b} stays an array */
+    {
+        AZOParser parser;
+        AZOSource *src;
+        /* {k: v, k2: v2} -> LITERAL_MAP with [k, v, k, v] children */
+        AZONode *tree = parse_text("return {1: 2, 3: 4};", &parser, &src);
+        TEST_ASSERT_EQUAL_UINT(0, parser.n_errors);
+        AZONode *map = tree->children->children;
+        TEST_ASSERT_EQUAL_UINT(AZO_TERM_LITERAL_MAP, map->term.type);
+        unsigned int count = 0;
+        for (AZONode *c = map->children; c; c = c->next) count++;
+        TEST_ASSERT_EQUAL_UINT(4, count);
+        free_parse(&parser, src, tree);
+        /* {:} -> empty LITERAL_MAP */
+        tree = parse_text("return {:};", &parser, &src);
+        TEST_ASSERT_EQUAL_UINT(0, parser.n_errors);
+        map = tree->children->children;
+        TEST_ASSERT_EQUAL_UINT(AZO_TERM_LITERAL_MAP, map->term.type);
+        TEST_ASSERT_NULL(map->children);
+        free_parse(&parser, src, tree);
+        /* {a, b} -> still an array literal */
+        tree = parse_text("return {1, 2};", &parser, &src);
+        TEST_ASSERT_EQUAL_UINT(0, parser.n_errors);
+        map = tree->children->children;
+        TEST_ASSERT_EQUAL_UINT(AZO_TERM_LITERAL_ARRAY, map->term.type);
+        free_parse(&parser, src, tree);
+    }
 }

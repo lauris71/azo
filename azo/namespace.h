@@ -24,7 +24,7 @@ struct _AZONamespaceEntry {
 	AZString *key;
 	unsigned int flags;
 	unsigned int filler;
-	AZPackedValue64 val;
+	AZPackedValue val;
 };
 
 struct _AZONamespace {
@@ -47,12 +47,12 @@ static inline AZONamespace *azo_namespace_new (void)
 
 const AZImplementation *azo_namespace_lookup(AZONamespace *nspace, const AZString *key, AZValue *val, unsigned int size);
 
-unsigned int azo_namespace_define (AZONamespace *nspace, AZString *key, const AZImplementation *impl, void *inst);
-unsigned int azo_namespace_define_by_str (AZONamespace *nspace, const unsigned char *key, const AZImplementation *impl, void *inst);
-unsigned int azo_namespace_define_by_type (AZONamespace *nspace, AZString *key, unsigned int type, void *inst);
-unsigned int azo_namespace_define_by_str_type (AZONamespace *nspace, const unsigned char *key, unsigned int type, void *inst);
-unsigned int azo_namespace_define_class (AZONamespace *nspace, AZString *key, unsigned int type);
-unsigned int azo_namespace_define_class_by_str (AZONamespace *nspace, const unsigned char *key, unsigned int type);
+int azo_namespace_define (AZONamespace *nspace, AZString *key, const AZImplementation *impl, void *inst);
+int azo_namespace_define_by_str (AZONamespace *nspace, const unsigned char *key, const AZImplementation *impl, void *inst);
+int azo_namespace_define_by_type (AZONamespace *nspace, AZString *key, unsigned int type, void *inst);
+int azo_namespace_define_by_str_type (AZONamespace *nspace, const unsigned char *key, unsigned int type, void *inst);
+int azo_namespace_define_class (AZONamespace *nspace, AZString *key, unsigned int type);
+int azo_namespace_define_class_by_str (AZONamespace *nspace, const unsigned char *key, unsigned int type);
 
 #ifdef __cplusplus
 }

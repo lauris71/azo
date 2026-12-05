@@ -20,7 +20,7 @@ compile_arithmetic_op (AZOCompilerContext *ctx, AZOCode *code, unsigned int use_
 {
 	/* Binary operation: [lhs, rhs] -> [result] */
 	if (use_typed) {
-		azo_code_write_ic_u8 (code, typed_op, AZ_TYPE_INDEX (type), expr);
+		azo_code_write_ic_u8 (code, typed_op, AZ_TYPE_SLOT (type), expr);
 	} else {
 		azo_code_write_ic (code, generic_op, expr);
 	}

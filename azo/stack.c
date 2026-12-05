@@ -174,8 +174,8 @@ azo_stack_push_value_default (AZOStack *stack, const AZImplementation *impl)
 void
 azo_stack_push_value (AZOStack *stack, const AZImplementation *impl, const void *value)
 {
-	void *n_inst;
-	const AZImplementation *n_impl = az_value_get_inst_autobox(impl, (const AZValue *) value, &n_inst);
+	const AZImplementation *n_impl;
+	void *n_inst = az_value_get_inst(impl, (const AZValue *) value, &n_impl);
 	stack_ensure_size (stack, 1, az_value_store_block_size (n_impl));
 	stack_set_empty_slot (stack, stack->length, n_impl, n_inst);
 	stack->length += 1;
@@ -184,8 +184,8 @@ azo_stack_push_value (AZOStack *stack, const AZImplementation *impl, const void 
 void
 azo_stack_push_value_transfer (AZOStack *stack, const AZImplementation *impl, void *value)
 {
-	void *n_inst;
-	const AZImplementation *n_impl = az_value_get_inst_autobox(impl, (const AZValue *) value, &n_inst);
+	const AZImplementation *n_impl;
+	void *n_inst = az_value_get_inst(impl, (const AZValue *) value, &n_impl);
 	stack_ensure_size (stack, 1, az_value_store_block_size (n_impl));
 	stack_set_empty_slot (stack, stack->length, n_impl, n_inst);
 	az_value_clear(impl, (AZValue *) value);
@@ -295,7 +295,7 @@ azo_stack_convert (AZOStack *stack, unsigned int pos, unsigned int to_type)
 	 * pointers) so the slot data storage is never grown in place */
 	AZValue scratch;
 	const AZImplementation *new_impl = impl;
-	if (az_value_convert_autobox (&new_impl, &scratch, 16, impl, azo_stack_value (stack, pos), to_type, AZ_CONVERT_CONDITIONAL) == AZ_CONVERSION_FAILED) {
+	if (az_value_convert (&new_impl, &scratch, 16, impl, azo_stack_value (stack, pos), to_type, AZ_CONVERT_CONDITIONAL) == AZ_CONVERSION_FAILED) {
 		return 0;
 	}
 	azo_stack_store_transfer (stack, pos, new_impl, &scratch);

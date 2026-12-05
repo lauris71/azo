@@ -217,7 +217,12 @@ azo_program_interpret(AZOProgram *prog, AZOInterpreter *intr, AZODataBlock *stat
 		azo_interpreter_run_frame(intr, &ictx);
 	}
 	if (AZ_SIGNATURE_RET_TYPE(prog->signature)) {
-		if (ret_impl) *ret_impl = az_value_transfer_autobox(intr->vals[0].impl, ret_val, &intr->vals[0].v.value, ret_size);
+		if (ret_val) {
+			const AZImplementation *ignored_impl;
+			az_value_transfer (intr->vals[0].impl, ret_impl ? ret_impl : &ignored_impl, ret_val, ret_size, &intr->vals[0].v.value);
+		} else if (ret_impl) {
+			*ret_impl = intr->vals[0].impl;
+		}
 	} else {
 		if (ret_impl) *ret_impl = NULL;
 	}

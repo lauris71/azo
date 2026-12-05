@@ -178,6 +178,13 @@ enum {
 	 */
 	AZO_TERM_LITERAL_ARRAY,
 	/**
+	 * @brief Map literal
+	 *
+	 * LITERAL_MAP
+	 *   [EXPRESSION(key), EXPRESSION(value) ...]
+	 */
+	AZO_TERM_LITERAL_MAP,
+	/**
 	 * @brief Cast (either c-style or 'as')
 	 * 
 	 * CAST

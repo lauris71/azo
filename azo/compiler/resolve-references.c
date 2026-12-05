@@ -37,7 +37,9 @@ describe(FILE *ofs, const char *text, const AZString *name, const AZImplementati
 {
 	if (impl) {
 		uint8_t buf[1024];
-		az_instance_to_string(impl, az_value_get_inst(impl, val), buf, 1024);
+		const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst(impl, val, &content_impl);
+	az_instance_to_string(content_impl, content_inst, buf, 1024);
 		fprintf(ofs, text, name->str, buf);
 	} else {
 		fprintf(ofs, text, name->str);
@@ -60,7 +62,9 @@ resolve_type_chain(AZOCompiler *comp, AZOResolveCtx *rctx, unsigned int silent, 
 		const AZImplementation *parent_impl = resolve_type_chain(comp, rctx, silent, parent, &parent_val);
 		if (!parent_impl) return NULL;
 		void *adict_inst;
-		const AZImplementation *adict_impl = az_instance_get_interface(parent_impl, az_value_get_inst(parent_impl, &parent_val), AZ_TYPE_ATTRIBUTE_DICT, &adict_inst);
+		const AZImplementation *content_impl;
+		void *content_inst = az_value_get_inst(parent_impl, &parent_val, &content_impl);
+		const AZImplementation *adict_impl = az_instance_get_interface(content_impl, content_inst, AZ_TYPE_ATTRIBUTE_DICT, &adict_inst);
 		if (!adict_impl) {
 			if (!silent) azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, parent->term.start, parent->term.end, "Parent is not an attribute dictionary\n");
 			az_value_clear(parent_impl, &parent_val);

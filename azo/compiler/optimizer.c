@@ -23,6 +23,7 @@ typedef struct _AZOOptimizer AZOOptimizer;
 #include <arikkei/arikkei-strlib.h>
 
 #include <az/class.h>
+#include <az/properties.h>
 #include <az/complex.h>
 #include <az/field.h>
 #include <az/function.h>
@@ -42,7 +43,9 @@ static void
 describe(const char *str, const AZString *s, const AZImplementation *impl, const AZValue *val)
 {
 	uint8_t b[256];
-	az_instance_to_string(impl, az_value_get_inst(impl, val), b, sizeof(b));
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst(impl, val, &content_impl);
+	az_instance_to_string(content_impl, content_inst, b, sizeof(b));
 	fprintf(stderr, str, s->str, b);
 }
 #define DBG_PRINTF(ofs, ...) fprintf(ofs, __VA_ARGS__)
@@ -143,7 +146,7 @@ optimize_const_value (AZOOptimizerCtx *ctx, const AZONode *const_node, unsigned 
 		}
 		return;
 	}
-	az_packed_value_copy (dst, &const_node->value);
+	az_packed_value_copy (dst, const_node->value.impl, &const_node->value.v);
 }
 
 static AZOVariableList *optimize_const_assign(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, AZOVariableList *vars);
@@ -390,7 +393,7 @@ optimize_const_assign(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, AZ
 					DBG_PRINTF(stderr, "optimize_const_assign: %s is constant\n", node->value.v.string->str);
 					node->term.type = AZO_TERM_CONSTANT;
 					node->type = AZ_IMPL_TYPE(v->var.const_value.impl);
-					az_packed_value_copy(&node->value, &v->var.const_value);
+					az_packed_value_copy(&node->value, v->var.const_value.impl, &v->var.const_value.v);
 					opt->n_const_subst += 1;
 				}
 			}
@@ -479,14 +482,14 @@ optimize_property(AZOOptimizer *opt, AZONode *expr, const AZClass *klass, const 
 	const AZClass *def_class;
 	const AZImplementation *def_impl;
 	void *def_inst;
-	int idx = az_class_lookup_property (klass, impl, inst, str, &def_class, &def_impl, &def_inst);
+	int idx = az_lookup_property (impl, inst, str, &def_class, &def_impl, &def_inst);
 	if (idx >= 0) {
 		AZField *field = &def_class->props_self[idx];
 		if (!inst && (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE)) return 0;
 		if (!impl && (AZ_FIELD_SPEC(field) == AZ_FIELD_IMPLEMENTATION)) return 0;
 		if (AZ_FIELD_IS_FINAL(field) && !AZ_FIELD_IS_FUNCTION(field)) {
 			az_packed_value_clear(&expr->value);
-			if (az_instance_get_property_by_id (def_class, AZ_CLASS_FROM_IMPL(def_impl), def_impl, def_inst, idx, &expr->value.impl, &expr->value.v, 16)) {
+			if (az_get_property_by_id (def_class, def_impl, def_inst, idx, &expr->value.impl, &expr->value.v, 16)) {
 				fprintf (stderr, "resolve_member: Property %s is not readable\n", str->str);
 				return 1;
 			}
@@ -657,8 +660,7 @@ optimize_function_call(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 		if (parent->term.type != AZO_TERM_CONSTANT) return 0;
 		assert(AZO_NODE_IS(member, AZO_TERM_REFERENCE, AZO_TERM_REFERENCE_MEMBER));
 		klass = az_type_get_class (parent->term.subtype);
-		impl = parent->value.impl;
-		inst = az_value_get_inst(parent->value.impl, &parent->value.v);
+		inst = az_value_get_inst(parent->value.impl, &parent->value.v, &impl);
 		str = member->value.v.string;
 	} else {
 		fprintf (stderr, "azo_compiler_resolve_function_call: unknown reference subtype\n");
@@ -669,7 +671,7 @@ optimize_function_call(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 	const AZClass *def_class;
 	const AZImplementation *def_impl;
 	void *def_inst;
-	int idx = az_class_lookup_function (klass, impl, inst, str, sig, &def_class, &def_impl, &def_inst);
+	int idx = az_lookup_function (impl, inst, str, sig, &def_class, &def_impl, &def_inst);
 	az_function_signature_delete (sig);
 	if (idx < 0) return 0;
 	AZField *field = &def_class->props_self[idx];
@@ -678,7 +680,7 @@ optimize_function_call(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 	/* Found a final function with proper signature */
 	const AZImplementation *prop_impl;
 	AZValue64 prop_val;
-	if (!az_instance_get_property_by_id (def_class, AZ_CLASS_FROM_IMPL(def_impl), def_impl, def_inst, idx, &prop_impl, &prop_val.value, 64, NULL)) {
+	if (!az_get_property_by_id (def_class, def_impl, def_inst, idx, &prop_impl, &prop_val.value, 64)) {
 		fprintf (stderr, "azo_compiler_resolve_function_call: Property %s is not readable\n", str->str);
 		return 1;
 	}
@@ -738,8 +740,8 @@ optimize_reference(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsig
 	int result = optimize_node(opt, ctx, parent, flags);
 	if (result) return result;
 	if (parent->term.type != AZO_TERM_CONSTANT) return 0;
-	void *inst;
-	const AZImplementation *impl = az_packed_value_get_inst_autobox(&parent->value, &inst);
+	const AZImplementation *impl;
+	void *inst = az_value_get_inst (parent->value.impl, &parent->value.v, &impl);
 	if (AZO_NODE_IS(node, AZO_TERM_REFERENCE, AZO_TERM_REFERENCE_PROPERTY)) {
 		return optimize_property (opt, node, AZ_CLASS_FROM_IMPL(impl), impl, inst, member->value.v.string, flags);
 	} else if (AZO_NODE_IS(node, AZO_TERM_REFERENCE, AZO_TERM_REFERENCE_ATTRIBUTE)) {
@@ -764,7 +766,7 @@ optimize_literal_array(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 		if (child->term.type != AZO_TERM_CONSTANT) return 0;
 		size += 1;
 	}
-	AZValueArray *va = az_value_array_new(size);
+	AZValueArray *va = az_value_array_new(AZ_TYPE_ANY, size);
 	unsigned int idx = 0;
 	for (AZONode *child = node->children; child; child = child->next) {
 		az_value_array_set_element_from_val (va, idx, child->value.impl, &child->value.v);
@@ -947,6 +949,8 @@ optimize_node(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsigned i
 			return optimize_reference(opt, ctx, node, flags);
 		case AZO_TERM_LITERAL_ARRAY:
 			return optimize_literal_array(opt, ctx, node, flags);
+		case AZO_TERM_LITERAL_MAP:
+			return optimize_children(opt, ctx, node, flags);
 		case AZO_TERM_CAST:
 			return optimize_cast(opt, ctx, node, flags);
 		case AZO_TERM_SUFFIX:

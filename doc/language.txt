@@ -359,6 +359,22 @@ Attribute_reference
 Array_reference:
   Expression[Expression]
 
+# The three postfix access operators have distinct roles (same precedence, left
+# associative):
+#   .NAME  - property of the object (get/set_property); NAME is a bareword, not
+#            an expression
+#   ->NAME - attribute of the object (get/set_attribute); NAME is a bareword
+#            like . (reserved words are fine as always-qualified names). For
+#            collections (attribute dictionaries, string-keyed maps) the
+#            attribute is a named entry, so m->name reads the same entry as
+#            m["name"].
+#   [EXPR] - general subscript (get/set_element or lookup/set): indexes a list
+#            and keys a map, dispatched by the value's interface at runtime, so
+#            it works for both. EXPR is any key expression - use this for
+#            computed keys. An absent map key reads as null (maps are sparse);
+#            a list index out of range throws OutOfBounds. If a class implements
+#            both list and map, the list interpretation of [] takes precedence.
+
 # Member block (postfix expression operator, same precedence as . () []):
 # the head expression is evaluated once, the body is executed in its context
 # (this == head value, unqualified names resolve to its properties first, then
@@ -398,9 +414,23 @@ Literal:
   FLOATING_POINT_LITERAL
   STRING_LITERAL
   Structured_literal
+  Map_literal
 
+# A structured literal is an ordered array of values (may be empty).
 Structured_literal:
   {[Expression [, Expression ...]] }
+
+# A map literal is an associative array of key/value entries, backed by an
+# any/any hash table: keys and values are ordinary expressions and any value
+# may be a key. A map literal is distinguished from an array literal by the
+# colon after the first expression - {a : b} is a map, {a, b} an array (a
+# ternary inside is unambiguous since the ? comes before its colon).
+# The empty map is written {:} - {} remains the empty array.
+# Entries are read with the subscript and attribute operators: m[key] and
+# m->name (see the postfix access operators above).
+Map_literal:
+  {:}
+  {[Expression : Expression [, Expression : Expression ...]] }
 
 # A type expression evaluates to a class. Currently restricted to a NAME[.NAME...]
 # path that must be resolvable to a class at compile time through globals/global

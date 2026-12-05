@@ -152,10 +152,12 @@ azo_frame_append (AZOFrame *frame, const AZImplementation *impl, void *inst)
 }
 
 unsigned int
-azo_frame_append_value (AZOFrame *frame, unsigned int type, const AZValue *val)
+azo_frame_append_value (AZOFrame *frame, const AZImplementation *impl, const AZValue *val)
 {
 	unsigned int pos = frame->code.data_len;
-	azo_code_write_instance(&frame->code, AZ_IMPL_FROM_TYPE(type), az_value_get_inst(AZ_IMPL_FROM_TYPE(type), val));
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst(impl, val, &content_impl);
+	azo_code_write_instance(&frame->code, content_impl, content_inst);
 	return frame->n_shared + pos;
 }
 

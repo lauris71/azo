@@ -709,7 +709,7 @@ resolve_assign (AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *node)
 	AZONode *ref = node->children;
 	AZONode *val = ref->next;
 	AZONode *lhs = azo_node_new (ref->term.type, ref->term.subtype, ref->term.start, ref->term.end);
-	az_packed_value_copy(&lhs->value, &ref->value);
+	az_packed_value_copy(&lhs->value, ref->value.impl, &ref->value.v);
 	AZONode *binary = azo_node_new_with_children(AZO_TERM_BINARY, binary_type, node->term.start, node->term.end, 2, lhs, val);
 	node->term.subtype = AZO_TERM_ASSIGN_PLAIN;
 	ref->next = binary;
@@ -728,7 +728,7 @@ resolve_return (AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *term)
 			// fixme: Optimizer stuff
 			// fixme: Have to check is assignable
 			if (!az_type_is_a (val->type, AZ_SIGNATURE_RET_TYPE(rctx->frame->signature))) {
-				if (az_value_convert_in_place (&val->value.impl, &val->value.v, AZ_SIGNATURE_RET_TYPE(rctx->frame->signature), AZ_CONVERT_CONDITIONAL) == AZ_CONVERSION_FAILED) {
+				if (az_value_convert_in_place (&val->value.impl, &val->value.v, sizeof (val->value.v), AZ_SIGNATURE_RET_TYPE(rctx->frame->signature), AZ_CONVERT_CONDITIONAL) == AZ_CONVERSION_FAILED) {
 					azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, val->term.start, val->term.end, "Return value is wrong type\n");
 					result = 1;
 				} else {
@@ -1200,6 +1200,8 @@ azo_compiler_resolve_node(AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *node)
 		case AZO_TERM_REFERENCE:
 			return azo_compiler_resolve_reference (comp, rctx, node);
 		case AZO_TERM_LITERAL_ARRAY:
+			return azo_compiler_resolve_literal_array (comp, rctx, node);
+		case AZO_TERM_LITERAL_MAP:
 			return azo_compiler_resolve_literal_array (comp, rctx, node);
 		case AZO_TERM_CAST:
 			return azo_compiler_resolve_cast (comp, rctx, node);

@@ -104,7 +104,7 @@ void azo_frame_update_JMP_to (AZOFrame *frame, unsigned int loc);
 
 void azo_frame_reserve_data (AZOFrame *frame, unsigned int amount);
 unsigned int azo_frame_append (AZOFrame *frame, const AZImplementation *impl, void *inst);
-unsigned int azo_frame_append_value (AZOFrame *frame, unsigned int type, const AZValue *val);
+unsigned int azo_frame_append_value (AZOFrame *frame, const AZImplementation *impl, const AZValue *val);
 unsigned int azo_frame_append_string (AZOFrame *frame, AZString *str);
 unsigned int azo_frame_append_object (AZOFrame *frame, AZObject *obj);
 

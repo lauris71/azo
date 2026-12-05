@@ -105,9 +105,9 @@ azo_compiler_new_frame(AZOCompiler *comp, AZOFrame *parent, unsigned int capture
 }
 
 static void
-compile_PUSH_VALUE_const(AZOCompiler *comp, AZOCompilerContext *ctx, unsigned int type, const AZValue *val, const AZONode *node)
+compile_PUSH_VALUE_const(AZOCompiler *comp, AZOCompilerContext *ctx, const AZImplementation *impl, const AZValue *val, const AZONode *node)
 {
-	unsigned int pos = azo_frame_append_value (ctx->frame, type, val);
+	unsigned int pos = azo_frame_append_value (ctx->frame, impl, val);
 	azo_code_write_PUSH_VALUE(&ctx->frame->code, pos, node);
 	ctx->n_stack += 1;
 }
@@ -172,13 +172,13 @@ azo_compiler_compile_constant (AZOCompiler *comp, AZOCompilerContext *ctx, const
 		compile_PUSH_VALUE_const_object (comp, ctx, ( AZObject *) expr->value.v.reference, expr);
 	} else if (az_type_is_a (expr->type, AZ_TYPE_REFERENCE)) {
 		/* fixme: Implement lookup if already pushed */
-		compile_PUSH_VALUE_const (comp, ctx, expr->type, &expr->value.v, expr);
+		compile_PUSH_VALUE_const (comp, ctx, expr->value.impl, &expr->value.v, expr);
 	} else if (az_type_is_a (expr->type, AZ_TYPE_BLOCK)) {
 		/* fixme: Implement lookup if already pushed */
-		compile_PUSH_VALUE_const (comp, ctx, expr->type, &expr->value.v, expr);
+		compile_PUSH_VALUE_const (comp, ctx, expr->value.impl, &expr->value.v, expr);
 	} else if (az_type_is_a (expr->type, AZ_TYPE_FUNCTION_VALUE)) {
 		/* fixme: Implement lookup if already pushed */
-		compile_PUSH_VALUE_const (comp, ctx, expr->type, &expr->value.v, expr);
+		compile_PUSH_VALUE_const (comp, ctx, expr->value.impl, &expr->value.v, expr);
 	} else {
 		fprintf (stderr, "azo_compiler_compile_constant: Unknown constant type %u\n", expr->type);
 		return 0;
@@ -263,7 +263,7 @@ compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lv
 		azo_code_update_JMP32 (code, finished);
 	} else if (lval->type == LVALUE_ELEMENT) {
 		/* [array, index, value] */
-		azo_code_write_ic (code, WRITE_ARRAY_ELEMENT, expr);
+		azo_code_write_ic (code, lval->flags ? WRITE_MAP_ELEMENT : WRITE_ARRAY_ELEMENT, expr);
 		ctx->n_stack -= 2;
 		/* [array] */
 		azo_code_write_POP (code, 1, expr);
@@ -381,11 +381,9 @@ compile_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr,
 		lvalue->type = LVALUE_ELEMENT;
 		AZONode *right = left->next;
 		if (!azo_compiler_compile_expression (comp, ctx, left, src)) return 0;
-		/* Normalize the array reference to a list interface value unless it is statically
-		 * known to be one - or a concrete value array, which the opcode handles raw */
-		if (!left->type || (!az_type_is_a (left->type, AZ_TYPE_LIST) && !az_type_is_a (left->type, AZ_TYPE_VALUE_ARRAY))) {
-			azo_code_write_ic_u32 (&ctx->frame->code, AZO_TC_GET_INTERFACE_IMMEDIATE, AZ_TYPE_LIST, left);
-		}
+		/* Dispatch by the base type: known list -> array write, else map/dispatch */
+		unsigned int base_type = left->type;
+		lvalue->flags = (base_type && (az_type_is_a (base_type, AZ_TYPE_LIST) || az_type_is_a (base_type, AZ_TYPE_VALUE_ARRAY))) ? 0 : 1;
 		if (!azo_compiler_compile_expression (comp, ctx, right, src)) return 0;
 		lvalue->n_elements = 2;
 	} else {
@@ -525,9 +523,7 @@ compile_call_static (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *
 	azo_code_write_REMOVE(code, n_args + 1, 2, name);
 	ctx->n_stack -= (2);
 	/* [arg1..., func] */
-	if (n_args) {
-		azo_code_write_ROLL(code, n_args, name);
-	}
+	if (n_args) azo_code_write_ROLL(code, n_args, name);
 	/* [func, arg1...] */
 	azo_code_write_ic_u8(code, AZO_TC_INVOKE, n_args, name);
 	ctx->n_stack -= (n_args);
@@ -567,7 +563,7 @@ compile_call_property_lookup (AZOCompiler *comp, AZOCompilerContext *ctx, const 
 	azo_code_write_REMOVE(code, n_args + 1, 2, name);
 	ctx->n_stack -= (2);
 	/* [arg1..., func] */
-	azo_code_write_ROLL(code, n_args, name);
+	if (n_args) azo_code_write_ROLL(code, n_args, name);
 	/* [func, arg1...] */
 	azo_code_write_ic_u8(code, AZO_TC_INVOKE, n_args, name);
 	ctx->n_stack -= (n_args);
@@ -583,9 +579,7 @@ compile_call_property_lookup (AZOCompiler *comp, AZOCompilerContext *ctx, const 
 	azo_code_write_ic_u32(&ctx->frame->code, AZO_TC_DUPLICATE, n_args + 1, name);
 	ctx->n_stack += 1;
 	/* [inst, name, arg1..., inst] */
-	if (n_args) {
-		azo_code_write_ROLL(code, n_args, name);
-	}
+	if (n_args) azo_code_write_ROLL(code, n_args, name);
 	/* [inst, name, inst, arg1...] */
 	azo_code_write_GET_FUNCTION(code, n_args + 1, name);
 	ctx->n_stack += 1;
@@ -805,7 +799,7 @@ compile_call_plain (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *f
 	if (!func->type || !az_type_is_a (func->type, AZ_TYPE_FUNCTION)) {
 		azo_code_write_ic_u32 (code, AZO_TC_GET_INTERFACE_IMMEDIATE, AZ_TYPE_FUNCTION, func);
 	}
-	azo_code_write_ROLL(code, n_args, func);
+	if (n_args) azo_code_write_ROLL(code, n_args, func);
 	/* [func, arg1...] */
 	azo_code_write_ic_u8 (code, AZO_TC_INVOKE, n_args, func);
 	ctx->n_stack -= (n_args);
@@ -979,7 +973,7 @@ compile_function (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *nod
 		return 0;
 	}
 
-	compile_PUSH_VALUE_const(comp, ctx, AZO_TYPE_PROGRAM, (const AZValue *) &prog, node);
+	compile_PUSH_VALUE_const(comp, ctx, AZ_IMPL_FROM_TYPE(AZO_TYPE_PROGRAM), (const AZValue *) &prog, node);
 	/* program */
 	if (func_frame->this_is_captured) {
 		// fixme: This should be fetched from context
@@ -1032,6 +1026,31 @@ compile_array_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode
 		azo_code_write_ic (code, WRITE_ARRAY_ELEMENT, node);
 		ctx->n_stack -= 2;
 		idx += 1;
+	}
+	return 1;
+}
+
+static unsigned int
+compile_map_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src)
+{
+	const AZONode *key;
+	unsigned int n_pairs = 0;
+	AZOCode *code = &ctx->frame->code;
+	for (const AZONode *c = node->children; c; c = c->next) n_pairs += 1;
+	n_pairs /= 2;
+	/* Create the map (any/any, default hash/equal) */
+	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &n_pairs, node);
+	ctx->n_stack += 1;
+	azo_code_write_ic (code, NEW_MAP, node);
+	/* Each pair: eval key, eval value, insert */
+	for (key = node->children; key; key = key->next) {
+		const AZONode *val = key->next;
+		azo_compiler_compile_expression (comp, ctx, key, src);
+		azo_compiler_compile_expression (comp, ctx, val, src);
+		/* [map, key, value] -> [map] */
+		azo_code_write_ic (code, WRITE_MAP_ELEMENT, node);
+		ctx->n_stack -= 2;
+		key = key->next;
 	}
 	return 1;
 }
@@ -1159,6 +1178,8 @@ compile_expression_rvalue (AZOCompiler *comp, AZOCompilerContext *ctx, const AZO
 		if (!compile_member_block_ex (comp, ctx, node, src, 0)) return 0;
 	} else if (node->term.type == AZO_TERM_LITERAL_ARRAY) {
 		if (!compile_array_literal (comp, ctx, node, src)) return 0;
+	} else if (node->term.type == AZO_TERM_LITERAL_MAP) {
+		if (!compile_map_literal (comp, ctx, node, src)) return 0;
 		/* fixme: Do we allow operators here? (Lauris) */
 	} else if (node->term.type == AZO_TERM_PREFIX) {
 		if (!compile_prefix (comp, ctx, node, node->children, src)) return 0;
@@ -1203,16 +1224,21 @@ compile_array_reference (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONo
 		return 1;
 	}
 	azo_compiler_compile_expression (comp, ctx, array_ref, src);
-	/* Normalize the array reference to a list interface value unless it is statically
-	 * known to be one (GET_INTERFACE throws INVALID_TYPE otherwise) */
-	if (!array_ref->type || !az_type_is_a (array_ref->type, AZ_TYPE_LIST)) {
-		azo_code_write_ic_u32 (code, AZO_TC_GET_INTERFACE_IMMEDIATE, AZ_TYPE_LIST, array_ref);
+	/* Dispatch by the base type: a known list uses the array op, anything else
+	 * (known map or unknown) uses the map op which tries list then map at runtime */
+	if (array_ref->type && (az_type_is_a (array_ref->type, AZ_TYPE_LIST) || az_type_is_a (array_ref->type, AZ_TYPE_VALUE_ARRAY))) {
+		/* Known list: normalize to a list interface unless it is already one */
+		if (!az_type_is_a (array_ref->type, AZ_TYPE_LIST)) {
+			azo_code_write_ic_u32 (code, AZO_TC_GET_INTERFACE_IMMEDIATE, AZ_TYPE_LIST, array_ref);
+		}
+		azo_compiler_compile_expression (comp, ctx, idx, src);
+		azo_code_write_ic (code, LOAD_ARRAY_ELEMENT, array_ref);
+	} else {
+		/* Known map or unknown: runtime dispatch */
+		azo_compiler_compile_expression (comp, ctx, idx, src);
+		azo_code_write_ic (code, LOAD_MAP_ELEMENT, array_ref);
 	}
-	/* Array */
-	azo_compiler_compile_expression (comp, ctx, idx, src);
-	/* Array, Index */
-	azo_code_write_ic (code, LOAD_ARRAY_ELEMENT, array_ref);
-	/* Array, Value */
+	/* Container, Value */
 	azo_code_write_REMOVE (code, 1, 1, NULL);
 	ctx->n_stack -= (1);
 	return 1;
@@ -1551,7 +1577,7 @@ compile_throw (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, 
 	 * exception after the invoke */
 	if (!azo_compiler_compile_expression(comp, ctx, typecode, src)) return 0;
 	azo_code_write_ic_u32_u32(code, AZO_TC_EXCEPTION_IF_TYPE_IS_NOT, 0, azo_exception_get_type(), node);
-	compile_PUSH_VALUE_const(comp, ctx, AZ_TYPE_FUNCTION_VALUE, (const AZValue *) azo_exception_get_throw_function(), node);
+	compile_PUSH_VALUE_const(comp, ctx, AZ_IMPL_FROM_TYPE(AZ_TYPE_FUNCTION_VALUE), (const AZValue *) azo_exception_get_throw_function(), node);
 	azo_code_write_ic_u32(code, AZO_TC_EXCHANGE, 1, node);
 	azo_code_write_ic_u8(code, AZO_TC_INVOKE, 1, node);
 	ctx->n_stack -= (1);
@@ -1734,7 +1760,7 @@ compile_block (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, 
 			.ip = blk_start,
 			.len = len
 		};
-		compile_PUSH_VALUE_const(comp, ctx, AZO_TYPE_DEFER_HANDLE, (const AZValue *) &defer, node);
+		compile_PUSH_VALUE_const(comp, ctx, AZ_IMPL_FROM_TYPE(AZO_TYPE_DEFER_HANDLE), (const AZValue *) &defer, node);
 		return result;
 	} else {
 		AZOCompilerContext lctx = *ctx;

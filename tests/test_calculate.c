@@ -213,7 +213,7 @@ test_calculate(void)
 	const AZValue *arg_vals[16];
     AZValue vals[16];
     arg_impls[0] = AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM);
-    az_value_set_from_inst(AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM), &vals[0], bostream);
+    az_value_set_raw(AZ_IMPL_FROM_TYPE(AZ_TYPE_BUFFER_OUTPUT_STREAM), &vals[0], bostream);
     arg_vals[0] = &vals[0];
 	arg_impls[1] = AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32);
 	vals[1].int32_v = 31;
@@ -426,6 +426,50 @@ test_calculate(void)
             0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
         TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NONE, globals->az_ctx.exc.type);
         TEST_ASSERT_EQUAL_INT(42, ret_val.int32_v);
+    }
+	/* Map literal lookup by integer key */
+    {
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program(globals,
+            "return {1: 2, 3: 4}[3];\n",
+            0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NONE, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_INT(4, ret_val.int32_v);
+    }
+	/* Map literal lookup by string key and expression key */
+    {
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program(globals,
+            "any k = \"b\";\n"
+            "return {\"a\": 10, \"b\": 20}[k];\n",
+            0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NONE, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_INT(20, ret_val.int32_v);
+    }
+	/* Map lookup of an absent key reads as null */
+    {
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program(globals,
+            "any m = {1: 2};\n"
+            "return m[5];\n",
+            0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NONE, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_INT(0, ret_val.int32_v);
+    }
+	/* Map element write through subscript on an unknown-typed map */
+    {
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program(globals,
+            "any m = {:};\n"
+            "m[\"x\"] = 7;\n"
+            "return m[\"x\"];\n",
+            0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NONE, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_INT(7, ret_val.int32_v);
     }
 	/* Arithmetic assignment of non-arithmetic unknown-typed value throws INVALID_CONVERSION */
     {

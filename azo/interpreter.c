@@ -20,9 +20,13 @@
 
 #include <az/classes/active-object.h>
 #include <az/boxed-interface.h>
+#include <az/properties.h>
+#include <az/private.h>
 #include <az/class.h>
 #include <az/field.h>
 #include <az/collections/list.h>
+#include <az/collections/map.h>
+#include <az/collections/hash-map.h>
 #include <az/primitives.h>
 #include <az/string.h>
 #include <az/function.h>
@@ -440,7 +444,7 @@ interpret_THROW (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *i
 		AZString *msg = NULL;
 		if (msg_type == AZ_TYPE_STRING) msg = (AZString *) azo_stack_instance_bw (&intr->stack, 1);
 		AZPackedValue payload = {0};
-		az_packed_value_set_autobox(&payload, azo_stack_impl_bw(&intr->stack, 0), azo_stack_instance_bw(&intr->stack, 0));
+		az_packed_value_set(&payload, azo_stack_impl_bw(&intr->stack, 0), azo_stack_instance_bw(&intr->stack, 0));
 		azo_context_set_exception_value (intr->ctx, type, msg, &payload, ip);
 		az_packed_value_clear(&payload);
 	}
@@ -1021,13 +1025,14 @@ interpret_CAST (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip
 	if (AZ_TYPE_IS_INTERFACE(to_type)) {
 		const AZImplementation *impl = azo_stack_impl_bw(&intr->stack, 0);
 		void *inst = azo_stack_instance_bw(&intr->stack, 0);
-		void *if_inst;
-		const AZImplementation *if_impl = az_instance_get_interface_autobox(impl, inst, to_type, &if_inst);
+		AZValue if_val;
+		const AZImplementation *if_impl = az_instance_get_interface_autobox(impl, inst, to_type, &if_val);
 		if (!if_impl) {
 			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
 		}
 		azo_stack_pop (&intr->stack, 1);
-		azo_stack_push_instance(&intr->stack, if_impl, if_inst);
+		/* Transfers the owned reference if boxed */
+		azo_stack_push_value_transfer (&intr->stack, if_impl, &if_val);
 		return ip + 5;
 	}
 	EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
@@ -1503,19 +1508,12 @@ interpret_GET_INTERFACE_IMMEDIATE (AZOInterpreter *intr, AZOInterpreterCtx *ictx
 	const AZImplementation *impl = azo_stack_impl_bw (&intr->stack, 0);
 	if(!impl) EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	void *inst = azo_stack_instance_bw(&intr->stack, 0);
-	void *if_inst;
-	const AZImplementation *if_impl = az_instance_get_interface_autobox(impl, inst, type, &if_inst);
+	AZValue if_val;
+	const AZImplementation *if_impl = az_instance_get_interface_autobox(impl, inst, type, &if_val);
 	if (!if_impl) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
-	/* Push the interface value, then remove the original value underneath */
-	if (AZ_IMPL_IS_CLASS (if_impl)) {
-		/* Boxed interface: transfer the owned reference */
-		AZValue val;
-		val.reference = (AZReference *) if_inst;
-		azo_stack_push_value_transfer (&intr->stack, if_impl, &val);
-	} else {
-		/* Naked interface: copy the instance data */
-		azo_stack_push_instance (&intr->stack, if_impl, if_inst);
-	}
+	/* Push the interface handle value (transfers the owned reference if boxed),
+	 * then remove the original value underneath */
+	azo_stack_push_value_transfer (&intr->stack, if_impl, &if_val);
 	azo_stack_remove (&intr->stack, intr->stack.length - 2, 1);
 	return ip + 5;
 }
@@ -1565,7 +1563,7 @@ interpret_INVOKE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *
 		}
 	}
 	unsigned int prev = azo_interpreter_push_frame(intr, pos);
-	AZPackedValue64 ret_val = {0};
+	AZOValue64 ret_val = {0};
 	/* The argument elements are passed directly from the stack (zero-copy);
 	 * n_actual may be smaller than pos if the callee ignores a member 'this' */
 	int result = az_function_invoke (func_impl, func_inst, n_actual,
@@ -1597,7 +1595,7 @@ static const unsigned char *
 interpret_RETURN_VALUE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
 	CHECK_UNDERFLOW(1);
-	intr->vals[0].impl = az_value_set_from_inst_autobox(azo_stack_impl_bw(&intr->stack, 0), &intr->vals[0].v.value, 64, azo_stack_instance_bw(&intr->stack, 0));
+	az_value_set(azo_stack_impl_bw(&intr->stack, 0), &intr->vals[0].impl, &intr->vals[0].v.value, 64, azo_stack_instance_bw(&intr->stack, 0));
 	azo_stack_pop(&intr->stack, 1);
 	return NULL;
 }
@@ -1634,7 +1632,7 @@ interpret_NEW_ARRAY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsign
 	CHECK(azo_stack_type_bw(&intr->stack, 0) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
 	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
 	azo_stack_pop (&intr->stack, 1);
-	varray = az_value_array_new (size);
+	varray = az_value_array_new(AZ_TYPE_ANY, size);
 	varray_class = az_type_get_class (AZ_TYPE_VALUE_ARRAY);
 	azo_stack_push_instance (&intr->stack, &varray_class->impl, varray);
 	az_reference_unref ((AZReferenceClass *) varray_class, &varray->reference);
@@ -1646,7 +1644,7 @@ interpret_LOAD_ARRAY_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, con
 {
 	unsigned int idx;
 	CHECK_UNDERFLOW(2);
-	AZPackedValue64 val = { 0 };
+	AZOValue64 val = { 0 };
 	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 1);
 	const AZImplementation *idx_impl = azo_stack_impl_bw (&intr->stack, 0);
 	if (!obj_impl || !idx_impl) {
@@ -1724,6 +1722,112 @@ interpret_WRITE_ARRAY_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 }
 
 static const unsigned char *
+interpret_NEW_MAP (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(1);
+	unsigned int size;
+	AZHashMap *hmap;
+	AZClass *hmap_class;
+	CHECK(azo_stack_type_bw(&intr->stack, 0) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
+	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
+	azo_stack_pop (&intr->stack, 1);
+	/* Any/any map with default hash/equal, 16-byte key/value slots */
+	hmap = az_hash_map_new (NULL, NULL, AZ_TYPE_ANY, AZ_TYPE_ANY, (size < 4) ? 4 : size, 0, 16, 16);
+	hmap_class = az_type_get_class (AZ_TYPE_HASH_MAP);
+	azo_stack_push_instance (&intr->stack, &hmap_class->impl, hmap);
+	az_hash_map_unref (hmap);
+	return ip + 1;
+}
+
+static const unsigned char *
+interpret_LOAD_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(2);
+	AZOValue64 val = { 0 };
+	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 1);
+	const AZImplementation *key_impl = azo_stack_impl_bw (&intr->stack, 0);
+	if (!obj_impl || !key_impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
+	}
+	void *obj_inst = azo_stack_instance_bw (&intr->stack, 1);
+	/* Unknown subscript: try the list interface first, then the map interface.
+	 * az_instance_get_interface unboxes automatically and a non-null result
+	 * guarantees the requested interface */
+	const AZImplementation *val_impl = NULL;
+	void *list_inst;
+	const AZImplementation *list_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_LIST, &list_inst);
+	if (list_iface) {
+		AZListImplementation *list_impl = (AZListImplementation *) list_iface;
+		unsigned int idx;
+		if (!convert_to_u32 (intr, ictx, &idx, key_impl, azo_stack_value_bw(&intr->stack, 0), ip)) {
+			EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		}
+		if (idx >= az_collection_get_size(&list_impl->collection_impl, list_inst)) {
+			EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_BOUNDS);
+		}
+		val_impl = az_list_get_element(list_impl, list_inst, idx, &val.v.value, 64);
+	} else {
+		void *map_inst;
+		const AZImplementation *map_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_MAP, &map_inst);
+		if (!map_iface) {
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+		}
+		AZMapImplementation *map_impl = (AZMapImplementation *) map_iface;
+		val_impl = az_map_lookup (map_impl, (AZMap *) map_inst, key_impl, azo_stack_instance_bw (&intr->stack, 0), &val.v.value, 64);
+	}
+	/* Replace the key with the value, keeping the container (the caller removes it) */
+	azo_stack_pop (&intr->stack, 1);
+	if (val_impl) {
+		azo_stack_push_value_transfer (&intr->stack, val_impl, &val.v);
+	} else {
+		azo_stack_push_value (&intr->stack, NULL, NULL);
+	}
+	return ip + 1;
+}
+
+static const unsigned char *
+interpret_WRITE_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(3);
+	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 2);
+	const AZImplementation *key_impl = azo_stack_impl_bw (&intr->stack, 1);
+	if (!obj_impl || !key_impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
+	}
+	void *obj_inst = azo_stack_instance_bw (&intr->stack, 2);
+	int result = AZ_EXCEPTION_INVALID_TYPE;
+	void *list_inst;
+	const AZImplementation *list_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_LIST, &list_inst);
+	if (list_iface) {
+		AZListImplementation *list_impl = (AZListImplementation *) list_iface;
+		unsigned int idx;
+		if (!convert_to_u32 (intr, ictx, &idx, key_impl, azo_stack_value_bw(&intr->stack, 1), ip)) {
+			EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		}
+		if (idx >= az_collection_get_size(&list_impl->collection_impl, list_inst)) {
+			EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_BOUNDS);
+		}
+		result = az_list_set_element (list_impl, list_inst, idx, azo_stack_impl_bw (&intr->stack, 0), azo_stack_instance_bw (&intr->stack, 0));
+	} else {
+		void *map_inst;
+		const AZImplementation *map_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_MAP, &map_inst);
+		if (!map_iface) {
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+		}
+		AZMapImplementation *map_impl = (AZMapImplementation *) map_iface;
+		result = az_map_set (map_impl, (AZMap *) map_inst, key_impl, azo_stack_instance_bw (&intr->stack, 1), azo_stack_impl_bw (&intr->stack, 0), azo_stack_instance_bw (&intr->stack, 0));
+	}
+	if (result != AZ_OK) {
+		if (result == AZ_NOT_IMPLEMENTED) {
+			EXCEPTION_THROW(AZO_EXCEPTION_NOT_WRITABLE);
+		}
+		EXCEPTION_THROW(azo_exception_from_az_error (result));
+	}
+	azo_stack_pop (&intr->stack, 2);
+	return ip + 1;
+}
+
+static const unsigned char *
 interpret_GET_GLOBAL (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
 	AZString *key;
@@ -1765,7 +1869,7 @@ interpret_GET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	}
 	/* Try simple property */
-	if (az_instance_get_property_by_key (impl, inst, key->str, &intr->vals[0].impl, &intr->vals[0].v, 64) == AZ_OK) {
+	if (az_get_property_by_key (impl, inst, key->str, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 		/* Ordinary property */
 		azo_stack_pop (&intr->stack, 2);
 		azo_stack_push_value_transfer (&intr->stack, intr->vals[0].packed_val.impl, &intr->vals[0].packed_val.v);
@@ -1776,10 +1880,14 @@ interpret_GET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 		AZClass *klass = (AZClass *) intr->vals[0].packed_val.v.block;
 		if ((AZ_CLASS_FLAGS(klass) & AZ_FLAG_INTERFACE) && az_type_implements (AZ_IMPL_TYPE(impl), AZ_CLASS_TYPE(klass))) {
 			/* fixme: Implement nested interfacing (by overriding boxed iface) */
-			AZBoxedInterface *boxed = az_boxed_interface_new_from_impl_instance (impl, inst, AZ_CLASS_TYPE(klass));
-			azo_stack_pop (&intr->stack, 2);
-			azo_stack_push_value_transfer (&intr->stack, (const AZImplementation *) &AZBoxedInterfaceKlass, &boxed);
-			return ip + 1;
+			AZValue if_val;
+			const AZImplementation *if_impl = az_instance_get_interface_autobox (impl, inst, AZ_CLASS_TYPE(klass), &if_val);
+			if (if_impl) {
+				azo_stack_pop (&intr->stack, 2);
+				/* Transfers the owned reference if boxed */
+				azo_stack_push_value_transfer (&intr->stack, if_impl, &if_val);
+				return ip + 1;
+			}
 		}
 	}
 	/* Try static property */
@@ -1787,13 +1895,13 @@ interpret_GET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 		AZClass *klass = (AZClass *) inst;
 		const AZClass *sub_class;
 		const AZImplementation *prop_impl;
-		int idx = az_class_lookup_property (klass, &klass->impl, NULL, key, &sub_class, &prop_impl, NULL);
+		int idx = az_lookup_property (&klass->impl, NULL, key, &sub_class, &prop_impl, NULL);
 		if (idx >= 0) {
 			AZField *field = &sub_class->props_self[idx];
 			if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
 				/* Field is instance */
 			} else {
-				if (az_instance_get_property_by_id (sub_class, AZ_CLASS_FROM_IMPL(prop_impl), prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+				if (az_get_property_by_id (sub_class, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 					azo_stack_pop (&intr->stack, 2);
 					azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
 					return ip + 1;
@@ -1831,10 +1939,10 @@ interpret_GET_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	const AZClass *def_class;
 	const AZImplementation *sub_impl;
 	void *sub_inst;
-	int idx = az_class_lookup_function(AZ_CLASS_FROM_IMPL(impl), impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig, &def_class, &sub_impl, &sub_inst);
+	int idx = az_lookup_function(impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig, &def_class, &sub_impl, &sub_inst);
 	if (idx >= 0) {
-		AZPackedValue64 val;
-		if (az_instance_get_property_by_id(def_class, AZ_CLASS_FROM_IMPL(sub_impl), sub_impl, sub_inst, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
+		AZOValue64 val;
+		if (az_get_property_by_id(def_class, sub_impl, sub_inst, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
 			azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
 			return ip + 2;
 		}
@@ -1863,12 +1971,12 @@ interpret_SET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	const AZClass *def_class;
 	const AZImplementation *sub_impl;
 	void *sub_inst;
-	int idx = az_class_lookup_property (klass, impl, inst, key, &def_class, &sub_impl, &sub_inst);
+	int idx = az_lookup_property (impl, inst, key, &def_class, &sub_impl, &sub_inst);
 	if (idx >= 0) {
 		AZField *prop = &def_class->props_self[idx];
 		unsigned int type = azo_stack_type_bw (&intr->stack, 0);
 		if (!type && (AZ_TYPE_IS_REFERENCE(prop->type) || AZ_TYPE_IS_INTERFACE(prop->type))) {
-			result = !az_instance_set_property_by_id(def_class, AZ_CLASS_FROM_IMPL(sub_impl), sub_impl, sub_inst, idx, NULL, NULL);
+			result = !az_set_property_by_id(def_class, sub_impl, sub_inst, idx, NULL, NULL);
 			if (result) {
 				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 			}
@@ -1877,13 +1985,15 @@ interpret_SET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 			intr->vals[0].impl = NULL;
 			intr->vals[1].impl = NULL;
 			az_packed_value_set_from_impl_value (&intr->vals[0].packed_val, azo_stack_impl_bw (&intr->stack, 0), azo_stack_value_bw (&intr->stack, 0));
-			if (az_packed_value_convert (&intr->vals[1].packed_val, prop->type, &intr->vals[0].packed_val)) {
-				result = !az_instance_set_property_by_id (def_class, AZ_CLASS_FROM_IMPL(sub_impl), sub_impl, sub_inst, idx, intr->vals[1].impl, az_packed_value_get_inst (&intr->vals[1].packed_val));
+			if (az_packed_value_convert (&intr->vals[1].packed_val, intr->vals[0].packed_val.impl, &intr->vals[0].packed_val.v, prop->type, AZ_CONVERT_CONDITIONAL) != AZ_CONVERSION_FAILED) {
+				const AZImplementation *val_impl;
+				void *val_inst = az_value_get_inst (intr->vals[1].packed_val.impl, &intr->vals[1].packed_val.v, &val_impl);
+				result = !az_set_property_by_id (def_class, sub_impl, sub_inst, idx, val_impl, val_inst);
 				az_packed_value_clear (&intr->vals[1].packed_val);
 			}
 			az_packed_value_clear (&intr->vals[0].packed_val);
 		} else {
-			result = !az_instance_set_property_by_id (def_class, AZ_CLASS_FROM_IMPL(sub_impl), sub_impl, sub_inst, idx, azo_stack_impl_bw (&intr->stack, 0), azo_stack_instance_bw (&intr->stack, 0));
+			result = !az_set_property_by_id (def_class, sub_impl, sub_inst, idx, azo_stack_impl_bw (&intr->stack, 0), azo_stack_instance_bw (&intr->stack, 0));
 			if (!result) {
 				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 			}
@@ -1913,13 +2023,13 @@ interpret_GET_STATIC_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	key = (AZString *) azo_stack_instance_bw (&intr->stack, 0);
 	klass = (AZClass *) azo_stack_instance_bw (&intr->stack, 1);
 
-	idx = az_class_lookup_property (klass, &klass->impl, NULL, key, &sub_class, &prop_impl, NULL);
+	idx = az_lookup_property (&klass->impl, NULL, key, &sub_class, &prop_impl, NULL);
 	if (idx < 0) {
 		AZField *field = &sub_class->props_self[idx];
 		if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
 			/* No such field or field is instance */
 		} else {
-			if (az_instance_get_property_by_id (sub_class, AZ_CLASS_FROM_IMPL(prop_impl), prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+			if (az_get_property_by_id (sub_class, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 				azo_stack_pop (&intr->stack, 2);
 				azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
 				return ip + 1;
@@ -1950,10 +2060,10 @@ interpret_GET_STATIC_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	}
 	const AZFunctionSignature *sig = az_function_signature_new(0, AZ_TYPE_ANY, n_args, arg_types);
 	const AZClass *def_class;
-	int idx = az_class_lookup_function(klass, NULL, NULL, key, sig, &def_class, NULL, NULL);
+	int idx = az_lookup_function(&klass->impl, NULL, key, sig, &def_class, NULL, NULL);
 	if (idx >= 0) {
-		AZPackedValue64 val;
-		if (az_instance_get_property_by_id(def_class, klass, NULL, NULL, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
+		AZOValue64 val;
+		if (az_get_property_by_id(def_class, &klass->impl, NULL, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
 			azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
 			return ip + 2;
 		}
@@ -2007,7 +2117,7 @@ interpret_SET_ATTRIBUTE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const ui
 	}
 	const AZImplementation *val_impl = azo_stack_impl_bw (&intr->stack, 0);
 	void *val_inst = azo_stack_instance_bw (&intr->stack, 0);
-	if (!az_attrib_dict_set (attrd_impl, attrd_inst, key, val_impl, val_inst, 0)) {
+	if (az_attrib_dict_set (attrd_impl, attrd_inst, key, val_impl, val_inst, 0) != AZ_OK) {
 		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	azo_stack_pop (&intr->stack, 3);
@@ -2270,6 +2380,15 @@ switch (*ip) {
 			break;
 		case WRITE_ARRAY_ELEMENT:
 			ip = interpret_WRITE_ARRAY_ELEMENT (intr, ictx, ip);
+			break;
+		case NEW_MAP:
+			ip = interpret_NEW_MAP (intr, ictx, ip);
+			break;
+		case LOAD_MAP_ELEMENT:
+			ip = interpret_LOAD_MAP_ELEMENT (intr, ictx, ip);
+			break;
+		case WRITE_MAP_ELEMENT:
+			ip = interpret_WRITE_MAP_ELEMENT (intr, ictx, ip);
 			break;
 
 		case AZO_TC_GET_GLOBAL:

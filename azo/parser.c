@@ -16,6 +16,7 @@
 #include <az/string.h>
 #include <az/extend.h>
 #include <az/classes/value-array.h>
+#include <az/collections/map.h>
 
 #include <azo/errors.h>
 #include <azo/keyword.h>
@@ -1944,20 +1945,75 @@ parse_array_literal (AZOParser *parser, AZOToken *token)
 {
 	unsigned int start = token->start;
 	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
-	AZONode *expr = azo_node_new (AZO_TERM_LITERAL_ARRAY, AZO_TERM_GENERIC, token->start, token->end);
-	expr->type = AZ_TYPE_VALUE_ARRAY;
-	parser_push (parser, expr);
-	unsigned int error = parse_expression_list (parser, token, AZO_TOKEN_RIGHT_BRACE);
-	if (error) {
-		parser_pop (parser);
-		parser_detach_last (parser);
-		azo_node_free_tree (expr);
-		return error;
+
+	/* Empty array: {} */
+	if (token->type == AZO_TOKEN_RIGHT_BRACE) {
+		AZONode *expr = azo_node_new (AZO_TERM_LITERAL_ARRAY, AZO_TERM_GENERIC, start, token->end);
+		expr->type = AZ_TYPE_VALUE_ARRAY;
+		parser_append (parser, expr);
+		azo_tokenizer_get_next_token (&parser->tokenizer, token);
+		return AZO_ERROR_NONE;
 	}
+
+	/* Empty map: {:} */
+	if (AZO_TOKEN_IS_OPERATOR (token) && (AZO_TOKEN_OPERATOR_CODE (token) == AZO_OPERATOR_COLON)) {
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		if (token->type != AZO_TOKEN_RIGHT_BRACE) return AZO_PARSER_ERROR_SYNTAX;
+		AZONode *expr = azo_node_new (AZO_TERM_LITERAL_MAP, AZO_TERM_GENERIC, start, token->end);
+		expr->type = AZ_TYPE_MAP;
+		parser_append (parser, expr);
+		azo_tokenizer_get_next_token (&parser->tokenizer, token);
+		return AZO_ERROR_NONE;
+	}
+
+	/* Parse the first expression, then decide array vs map by the following token */
+	unsigned int error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+	if (error) return error;
+	AZONode *first = parser_detach_last (parser);
+	unsigned int is_map = AZO_TOKEN_IS_OPERATOR (token) && (AZO_TOKEN_OPERATOR_CODE (token) == AZO_OPERATOR_COLON);
+
+	AZONode *expr = azo_node_new (is_map ? AZO_TERM_LITERAL_MAP : AZO_TERM_LITERAL_ARRAY, AZO_TERM_GENERIC, start, token->end);
+	expr->type = (is_map) ? AZ_TYPE_MAP : AZ_TYPE_VALUE_ARRAY;
+	parser_push (parser, expr);
+	parser_append (parser, first);
+
+	if (is_map) {
+		/* Consume the colon, parse the first value */
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) { error = AZO_PARSER_ERROR_UNEXPECTED_EOF; goto error; }
+		error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+		if (error) goto error;
+		/* Remaining entries: , KEY : VALUE */
+		while (token->type == AZO_TOKEN_COMMA) {
+			if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) { error = AZO_PARSER_ERROR_UNEXPECTED_EOF; goto error; }
+			if (token->type == AZO_TOKEN_RIGHT_BRACE) break;
+			error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+			if (error) goto error;
+			if (!AZO_TOKEN_IS_OPERATOR (token) || (AZO_TOKEN_OPERATOR_CODE (token) != AZO_OPERATOR_COLON)) { error = AZO_PARSER_ERROR_SYNTAX; goto error; }
+			if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) { error = AZO_PARSER_ERROR_UNEXPECTED_EOF; goto error; }
+			error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+			if (error) goto error;
+		}
+	} else {
+		/* Remaining elements: , EXPRESSION */
+		while (token->type == AZO_TOKEN_COMMA) {
+			if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) { error = AZO_PARSER_ERROR_UNEXPECTED_EOF; goto error; }
+			if (token->type == AZO_TOKEN_RIGHT_BRACE) break;
+			error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+			if (error) goto error;
+		}
+	}
+
+	if (token->type != AZO_TOKEN_RIGHT_BRACE) { error = AZO_PARSER_ERROR_SYNTAX; goto error; }
 	expr->term.end = token->end;
 	azo_tokenizer_get_next_token (&parser->tokenizer, token);
 	parser_pop (parser);
 	return AZO_ERROR_NONE;
+
+error:
+	parser_pop (parser);
+	parser_detach_last (parser);
+	azo_node_free_tree (expr);
+	return error;
 }
 
 /*

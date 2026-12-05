@@ -329,6 +329,18 @@ enum {
 	/* Array, index, value - the last two are popped from stack */
 	WRITE_ARRAY_ELEMENT,
 
+	/* Maps */
+	/* NEW_MAP */
+	/* Create new map (any/any, default hash/equal) */
+	/* Size hint is the topmost element of stack, replaced by map on completion */
+	NEW_MAP,
+	/* LOAD_MAP_ELEMENT */
+	/* Map, key - key is popped from stack, value pushed (null if absent) */
+	LOAD_MAP_ELEMENT,
+	/* WRITE_MAP_ELEMENT */
+	/* Map, key, value - the last two are popped from stack */
+	WRITE_MAP_ELEMENT,
+
 	/* Key */
 	AZO_TC_GET_GLOBAL,
 	/* Instance, key -> value|null */
