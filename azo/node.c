@@ -678,6 +678,7 @@ const char *expr_names[] = {
 	"CONSTANT",
 	"VARIABLE",
 	"TYPE",
+	"TYPE_SIGNATURE",
 };
 
 static unsigned int

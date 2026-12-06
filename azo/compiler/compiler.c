@@ -19,6 +19,7 @@ static const int debug = 0;
 #include <az/classes/active-object.h>
 #include <az/classes/value-array.h>
 #include <az/class.h>
+#include <az/signature.h>
 #include <az/string.h>
 #include <az/function.h>
 #include <az/function-value.h>
@@ -67,6 +68,8 @@ struct _LValue {
 	unsigned int flags;
 	/* Number of elements pushed */
 	unsigned int n_elements;
+	/* Element/value type for LVALUE_ELEMENT - the assignment conversion target */
+	unsigned int elem_type;
 };
 
 void
@@ -134,6 +137,7 @@ static unsigned int compile_sentences (AZOCompiler *comp, AZOCompilerContext *ct
 static unsigned int compile_sentence (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr, AZOSource *src);
 static unsigned int compile_block (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src);
 static int compile_member_block_ex (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src, unsigned int discard);
+void compile_assign_check (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *rhs, unsigned int lhs_type);
 
 /**
  * @brief Updated chained jmp instructions to point to the current instruction pointer.
@@ -262,7 +266,9 @@ compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lv
 		/* [] */
 		azo_code_update_JMP32 (code, finished);
 	} else if (lval->type == LVALUE_ELEMENT) {
-		/* [array, index, value] */
+		/* [array, index, value] - assign the value like a typed variable (a[0] = 3.14
+		 * behaves as int16 b = 3.14; the literal-exact rule applies only to {..} as ..) */
+		if (lval->elem_type) compile_assign_check (comp, ctx, expr, lval->elem_type);
 		azo_code_write_ic (code, lval->flags ? WRITE_MAP_ELEMENT : WRITE_ARRAY_ELEMENT, expr);
 		ctx->n_stack -= 2;
 		/* [array] */
@@ -384,6 +390,16 @@ compile_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr,
 		/* Dispatch by the base type: known list -> array write, else map/dispatch */
 		unsigned int base_type = left->type;
 		lvalue->flags = (base_type && (az_type_is_a (base_type, AZ_TYPE_LIST) || az_type_is_a (base_type, AZ_TYPE_VALUE_ARRAY))) ? 0 : 1;
+		/* Assignment conversion target: array<T> -> T, map<K,V> -> V (the value written) */
+		lvalue->elem_type = 0;
+		if (base_type && AZ_TYPE_IS_SIGNATURE (base_type)) {
+			const AZSignature *sig = az_signature_from_type (base_type);
+			if (sig && (sig->head_type == AZ_TYPE_LIST) && (sig->n_params == 1)) {
+				lvalue->elem_type = sig->params[0];
+			} else if (sig && (sig->head_type == AZ_TYPE_MAP) && (sig->n_params == 2)) {
+				lvalue->elem_type = sig->params[1];
+			}
+		}
 		if (!azo_compiler_compile_expression (comp, ctx, right, src)) return 0;
 		lvalue->n_elements = 2;
 	} else {
@@ -1008,21 +1024,29 @@ compile_function (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *nod
 }
 
 static unsigned int
-compile_array_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src)
+compile_array_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src, unsigned int elem_type)
 {
 	const AZONode *child;
 	unsigned int size = 0, idx = 0;
 	AZOCode *code = &ctx->frame->code;
 
 	for (child = node->children; child; child = child->next) size += 1;
-	/* Create new array */
+	/* Create new array (the signature arg - element type - is taken from the stack) */
 	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &size, node);
 	ctx->n_stack += 1;
+	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &elem_type, node);
+	ctx->n_stack += 1;
 	azo_code_write_ic (code, NEW_ARRAY, node);
+	ctx->n_stack -= 1;
 	for (child = node->children; child; child = child->next) {
 		azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &idx, node);
 		ctx->n_stack += 1;
 		azo_compiler_compile_expression (comp, ctx, child, src);
+		/* Elements are converted to the element type exactly (throw on any lossy
+		 * narrowing), like a call argument but strict - {1,300} as array<int8> throws */
+		if (elem_type != AZ_TYPE_ANY) {
+			azo_code_write_ic_u32 (code, AZO_TC_CONVERT_TYPE_EXACT, elem_type, node);
+		}
 		azo_code_write_ic (code, WRITE_ARRAY_ELEMENT, node);
 		ctx->n_stack -= 2;
 		idx += 1;
@@ -1031,22 +1055,33 @@ compile_array_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode
 }
 
 static unsigned int
-compile_map_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src)
+compile_map_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src, unsigned int key_type, unsigned int val_type)
 {
 	const AZONode *key;
 	unsigned int n_pairs = 0;
 	AZOCode *code = &ctx->frame->code;
 	for (const AZONode *c = node->children; c; c = c->next) n_pairs += 1;
 	n_pairs /= 2;
-	/* Create the map (any/any, default hash/equal) */
+	/* Create the map (the signature args - key/value types - come from the stack) */
 	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &n_pairs, node);
 	ctx->n_stack += 1;
+	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &key_type, node);
+	ctx->n_stack += 1;
+	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &val_type, node);
+	ctx->n_stack += 1;
 	azo_code_write_ic (code, NEW_MAP, node);
+	ctx->n_stack -= 2;
 	/* Each pair: eval key, eval value, insert */
 	for (key = node->children; key; key = key->next) {
 		const AZONode *val = key->next;
 		azo_compiler_compile_expression (comp, ctx, key, src);
+		if (key_type != AZ_TYPE_ANY) {
+			azo_code_write_ic_u32 (code, AZO_TC_CONVERT_TYPE_EXACT, key_type, node);
+		}
 		azo_compiler_compile_expression (comp, ctx, val, src);
+		if (val_type != AZ_TYPE_ANY) {
+			azo_code_write_ic_u32 (code, AZO_TC_CONVERT_TYPE_EXACT, val_type, node);
+		}
 		/* [map, key, value] -> [map] */
 		azo_code_write_ic (code, WRITE_MAP_ELEMENT, node);
 		ctx->n_stack -= 2;
@@ -1081,6 +1116,19 @@ compile_cast (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, A
 {
 	AZONode *type = node->children;
 	AZONode *val = type->next;
+
+	/* Fuse an array/map literal 'as' a signatured collection into a typed creation:
+	 * {1,2,3} as array<int8> builds a ValueArray<int8> directly (its signature is
+	 * array<int8>), instead of an any array followed by a failing interface cast */
+	if (AZ_TYPE_IS_SIGNATURE (type->type)) {
+		const AZSignature *sig = az_signature_from_type (type->type);
+		if (sig && (val->term.type == AZO_TERM_LITERAL_ARRAY) && (sig->head_type == AZ_TYPE_LIST) && (sig->n_params == 1)) {
+			return compile_array_literal (comp, ctx, val, src, sig->params[0]);
+		}
+		if (sig && (val->term.type == AZO_TERM_LITERAL_MAP) && (sig->head_type == AZ_TYPE_MAP) && (sig->n_params == 2)) {
+			return compile_map_literal (comp, ctx, val, src, sig->params[0], sig->params[1]);
+		}
+	}
 
 	if (!azo_compiler_compile_expression (comp, ctx, val, src)) return 0;
 	if (node->term.subtype == AZO_TERM_CAST_CONVERT) {
@@ -1177,9 +1225,9 @@ compile_expression_rvalue (AZOCompiler *comp, AZOCompilerContext *ctx, const AZO
 	} else if (node->term.type == AZO_TERM_MEMBER_BLOCK) {
 		if (!compile_member_block_ex (comp, ctx, node, src, 0)) return 0;
 	} else if (node->term.type == AZO_TERM_LITERAL_ARRAY) {
-		if (!compile_array_literal (comp, ctx, node, src)) return 0;
+		if (!compile_array_literal (comp, ctx, node, src, AZ_TYPE_ANY)) return 0;
 	} else if (node->term.type == AZO_TERM_LITERAL_MAP) {
-		if (!compile_map_literal (comp, ctx, node, src)) return 0;
+		if (!compile_map_literal (comp, ctx, node, src, AZ_TYPE_ANY, AZ_TYPE_ANY)) return 0;
 		/* fixme: Do we allow operators here? (Lauris) */
 	} else if (node->term.type == AZO_TERM_PREFIX) {
 		if (!compile_prefix (comp, ctx, node, node->children, src)) return 0;
@@ -1227,10 +1275,9 @@ compile_array_reference (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONo
 	/* Dispatch by the base type: a known list uses the array op, anything else
 	 * (known map or unknown) uses the map op which tries list then map at runtime */
 	if (array_ref->type && (az_type_is_a (array_ref->type, AZ_TYPE_LIST) || az_type_is_a (array_ref->type, AZ_TYPE_VALUE_ARRAY))) {
-		/* Known list: normalize to a list interface unless it is already one */
-		if (!az_type_is_a (array_ref->type, AZ_TYPE_LIST)) {
-			azo_code_write_ic_u32 (code, AZO_TC_GET_INTERFACE_IMMEDIATE, AZ_TYPE_LIST, array_ref);
-		}
+		/* Known list: normalize to a list interface (a signatured array<int8> is still a
+		 * value-array instance at run time, so it always needs the interface view) */
+		azo_code_write_ic_u32 (code, AZO_TC_GET_INTERFACE_IMMEDIATE, AZ_TYPE_LIST, array_ref);
 		azo_compiler_compile_expression (comp, ctx, idx, src);
 		azo_code_write_ic (code, LOAD_ARRAY_ELEMENT, array_ref);
 	} else {

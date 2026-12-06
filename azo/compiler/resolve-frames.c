@@ -985,18 +985,24 @@ azo_compiler_resolve_cast (AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *expr
 	AZONode *type = expr->children;
 	AZONode *val = type->next;
 	unsigned int result;
-	result = azo_compiler_resolve_node (comp, rctx, type);
-	if (result) return result;
-	if (type->term.type != AZO_TERM_CONSTANT) {
-		azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, type->term.start, type->term.end, "Type expression is not a compile-time constant\n");
-		return 1;
+	if (type->term.type == AZO_TERM_TYPE_SIGNATURE) {
+		/* Generic type application (as array<int32>) - resolves to a signature typecode */
+		result = azo_compiler_resolve_type_expression (comp, rctx, 0, type);
+		if (result) return result;
+	} else {
+		result = azo_compiler_resolve_node (comp, rctx, type);
+		if (result) return result;
+		if (type->term.type != AZO_TERM_CONSTANT) {
+			azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, type->term.start, type->term.end, "Type expression is not a compile-time constant\n");
+			return 1;
+		}
+		if (type->type != AZ_TYPE_CLASS) {
+			azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, type->term.start, type->term.end, "Type is not a class\n");
+			return 1;
+		}
+		type->term.type = AZO_TERM_TYPE;
+		type->type = AZ_IMPL_TYPE((AZImplementation *) type->value.v.block);
 	}
-	if (type->type != AZ_TYPE_CLASS) {
-		azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, type->term.start, type->term.end, "Type is not a class\n");
-		return 1;
-	}
-	type->term.type = AZO_TERM_TYPE;
-	type->type = AZ_IMPL_TYPE((AZImplementation *) type->value.v.block);
 	result = azo_compiler_resolve_node (comp, rctx, val);
 	if (result) return result;
 	/* The cast yields the target type */
@@ -1203,6 +1209,8 @@ azo_compiler_resolve_node(AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *node)
 			return azo_compiler_resolve_literal_array (comp, rctx, node);
 		case AZO_TERM_LITERAL_MAP:
 			return azo_compiler_resolve_literal_array (comp, rctx, node);
+		case AZO_TERM_TYPE_SIGNATURE:
+			return azo_compiler_resolve_type_expression (comp, rctx, 0, node);
 		case AZO_TERM_CAST:
 			return azo_compiler_resolve_cast (comp, rctx, node);
 		case AZO_TERM_PREFIX:

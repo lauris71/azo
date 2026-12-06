@@ -1625,14 +1625,17 @@ interpret_CLOSURE(AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned 
 static const unsigned char *
 interpret_NEW_ARRAY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
-	CHECK_UNDERFLOW(1);
-	unsigned int size;
+	CHECK_UNDERFLOW(2);
+	unsigned int size, el_type;
 	AZValueArray *varray;
 	AZClass *varray_class;
+	/* Signature arg (element type) on top, then the size */
 	CHECK(azo_stack_type_bw(&intr->stack, 0) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
-	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
-	azo_stack_pop (&intr->stack, 1);
-	varray = az_value_array_new(AZ_TYPE_ANY, size);
+	el_type = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
+	CHECK(azo_stack_type_bw(&intr->stack, 1) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
+	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 1));
+	azo_stack_pop (&intr->stack, 2);
+	varray = az_value_array_new(el_type, size);
 	varray_class = az_type_get_class (AZ_TYPE_VALUE_ARRAY);
 	azo_stack_push_instance (&intr->stack, &varray_class->impl, varray);
 	az_reference_unref ((AZReferenceClass *) varray_class, &varray->reference);
@@ -1724,15 +1727,20 @@ interpret_WRITE_ARRAY_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 static const unsigned char *
 interpret_NEW_MAP (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
-	CHECK_UNDERFLOW(1);
-	unsigned int size;
+	CHECK_UNDERFLOW(3);
+	unsigned int size, key_type, val_type;
 	AZHashMap *hmap;
 	AZClass *hmap_class;
+	/* Signature args (key type then value type) on top, then the size */
 	CHECK(azo_stack_type_bw(&intr->stack, 0) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
-	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
-	azo_stack_pop (&intr->stack, 1);
-	/* Any/any map with default hash/equal, 16-byte key/value slots */
-	hmap = az_hash_map_new (NULL, NULL, AZ_TYPE_ANY, AZ_TYPE_ANY, (size < 4) ? 4 : size, 0, 16, 16);
+	val_type = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
+	CHECK(azo_stack_type_bw(&intr->stack, 1) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
+	key_type = *((unsigned int *) azo_stack_value_bw (&intr->stack, 1));
+	CHECK(azo_stack_type_bw(&intr->stack, 2) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
+	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 2));
+	azo_stack_pop (&intr->stack, 3);
+	/* Typed key/value map with default hash/equal, 16-byte key/value slots */
+	hmap = az_hash_map_new (NULL, NULL, key_type, val_type, (size < 4) ? 4 : size, 0, 16, 16);
 	hmap_class = az_type_get_class (AZ_TYPE_HASH_MAP);
 	azo_stack_push_instance (&intr->stack, &hmap_class->impl, hmap);
 	az_hash_map_unref (hmap);
@@ -1939,7 +1947,7 @@ interpret_GET_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	const AZClass *def_class;
 	const AZImplementation *sub_impl;
 	void *sub_inst;
-	int idx = az_lookup_function(impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig, &def_class, &sub_impl, &sub_inst);
+	int idx = az_lookup_function(impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig->sig_type, &def_class, &sub_impl, &sub_inst);
 	if (idx >= 0) {
 		AZOValue64 val;
 		if (az_get_property_by_id(def_class, sub_impl, sub_inst, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
@@ -1990,6 +1998,8 @@ interpret_SET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 				void *val_inst = az_value_get_inst (intr->vals[1].packed_val.impl, &intr->vals[1].packed_val.v, &val_impl);
 				result = !az_set_property_by_id (def_class, sub_impl, sub_inst, idx, val_impl, val_inst);
 				az_packed_value_clear (&intr->vals[1].packed_val);
+			} else {
+				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 			}
 			az_packed_value_clear (&intr->vals[0].packed_val);
 		} else {
@@ -2060,7 +2070,7 @@ interpret_GET_STATIC_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	}
 	const AZFunctionSignature *sig = az_function_signature_new(0, AZ_TYPE_ANY, n_args, arg_types);
 	const AZClass *def_class;
-	int idx = az_lookup_function(&klass->impl, NULL, key, sig, &def_class, NULL, NULL);
+	int idx = az_lookup_function(&klass->impl, NULL, key, sig->sig_type, &def_class, NULL, NULL);
 	if (idx >= 0) {
 		AZOValue64 val;
 		if (az_get_property_by_id(def_class, &klass->impl, NULL, idx, &val.impl, &val.v.value, 64) == AZ_OK) {

@@ -224,6 +224,17 @@ enum {
 	AZO_TERM_VARIABLE,
 	/* Subtype is variable type */
 	AZO_TERM_TYPE,
+	/**
+	 * @brief Generic type application (unresolved) - Head<Args...> or the array
+	 * shorthand Type[] (sugar for array<Type>)
+	 *
+	 * TYPE_SIGNATURE
+	 *   REFERENCE (head name path)
+	 *   TYPE (type argument) ...
+	 *
+	 * Resolved by the resolver into a signature typecode (AZO_TERM_TYPE).
+	 */
+	AZO_TERM_TYPE_SIGNATURE,
 
 	AZO_NUM_TERM_TYPES
 };

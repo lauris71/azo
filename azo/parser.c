@@ -302,6 +302,15 @@ node_is_name_path (const AZONode *node)
 		node->children->next->term.subtype == AZO_TERM_REFERENCE_MEMBER;
 }
 
+/* Whether the node is a valid type expression: a name path or a generic type
+ * application (Head<Args...> / the array shorthand), both produced by
+ * parse_type_expression (language.txt: Type_expression) */
+static unsigned int
+node_is_type_expression (const AZONode *node)
+{
+	return node_is_name_path (node) || (node->term.type == AZO_TERM_TYPE_SIGNATURE);
+}
+
 /* Whether the token can start an expression (used to disambiguate primitive casts from parenthesized class values) */
 
 static unsigned int
@@ -331,6 +340,8 @@ static unsigned int parse_function_call (AZOParser *parser, AZOToken *token);
 static unsigned int parse_new (AZOParser *parser, AZOToken *token);
 static unsigned int parse_array_literal (AZOParser *parser, AZOToken *token);
 static unsigned int parse_array_element (AZOParser *parser, AZOToken *token);
+static unsigned int parse_type_expression (AZOParser *parser, AZOToken *token);
+static unsigned int lookahead_type_then_name (AZOParser *parser, AZOToken *token);
 static unsigned int parse_multi_statement (AZOParser *parser, AZOToken *token, unsigned int terminator, unsigned int silent_only);
 static unsigned int parse_argument_definition (AZOParser *parser, AZOToken *token, unsigned int *has_type);
 static unsigned int continue_arguments_definition (AZOParser *parser, AZOToken *token, unsigned int *any_typed, unsigned int *any_untyped);
@@ -472,7 +483,12 @@ parse_sentence (AZOParser *parser, AZOToken *token)
 	/* Member_block is a postfix expression operator ({ in continue_expression) */
 	/* All keywords are processed so fetch an expression */
 	/* Either Declaration or Silent Statement - both start with expression */
-	result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+	/* A generic type application (map<...> x) must not be parsed as a comparison */
+	if (lookahead_type_then_name (parser, token)) {
+		result = parse_type_expression (parser, token);
+	} else {
+		result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+	}
 	if (result) return result;
 	AZONode *expr = parser_detach_last(parser);
 	/* Line */
@@ -755,7 +771,13 @@ parse_step_statement (AZOParser *parser, AZOToken *token, int quals, AZONode *ex
 	}
 	/* Either Declaration or Silent_statement - both start with expression */
 	if (!expr) {
-		unsigned int result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+		unsigned int result;
+		/* A generic type application (map<...> x) must not be parsed as a comparison */
+		if (lookahead_type_then_name (parser, token)) {
+			result = parse_type_expression (parser, token);
+		} else {
+			result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+		}
 		if (result) return result;
 	} else {
 		parser_append (parser, expr);
@@ -818,7 +840,7 @@ azo_parser_parse_declaration (AZOParser *parser, AZOToken *token, int quals)
 	if (quals & AZO_TERM_FLAG_MODE_MASK) return AZO_PARSER_ERROR_SYNTAX;
 	/* Create topmost declaration list */
 	AZONode *type = parser_detach_last (parser);
-	if (!node_is_name_path (type)) {
+	if (!node_is_type_expression (type)) {
 		azo_node_free_tree (type);
 		return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
 	}
@@ -1617,7 +1639,9 @@ parse_type_operator (AZOParser *parser, AZOToken *token)
 	}
 	end = token->end;
 	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
-	error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_TYPE);
+	/* The right operand is a type expression (is/implements/as - a generic type such as
+	 * array<int32> resolves here), so it is parsed as a type, not a general expression */
+	error = parse_type_expression (parser, token);
 	if (error) return error;
 	AZONode *right = parser_detach_last (parser);
 	AZONode *left = parser_detach_last (parser);
@@ -1722,6 +1746,215 @@ parse_function_call (AZOParser *parser, AZOToken *token)
 }
 
 /*
+ * Type expressions (language.txt: Type_expression)
+ *   Type_path [Generic_arguments] [Array_dimensions ...]
+ *
+ * The head name path is parsed at function precedence so the expression parser
+ * consumes '.' (dot binds tighter) but stops before '<' (comparison) and '['
+ * (subscript), leaving them for the generic argument list and array shorthand.
+ * This keeps '<' unambiguous in a type position. A trailing [] is sugar for the
+ * array generic (int32[] is array<int32>).
+ */
+
+static unsigned int
+token_is_angle_open (const AZOToken *token)
+{
+	return AZO_TOKEN_IS_OPERATOR (token) && (AZO_TOKEN_OPERATOR_CODE (token) == AZO_OPERATOR_LT);
+}
+
+static unsigned int
+token_is_empty_subscript (AZOParser *parser, const AZOToken *token)
+{
+	if (token->type != AZO_TOKEN_LEFT_BRACKET) return 0;
+	AZOToken next = *token;
+	if (!azo_tokenizer_get_next_token (&parser->tokenizer, &next)) return 0;
+	return next.type == AZO_TOKEN_RIGHT_BRACKET;
+}
+
+/* Close one level of generic arguments. '>>' (two closers) is split: one '>' closes
+ * this level and the second is left as the current token for the enclosing level. */
+static unsigned int
+close_generic_angle (AZOParser *parser, AZOToken *token)
+{
+	if (!AZO_TOKEN_IS_OPERATOR (token)) return AZO_PARSER_ERROR_SYNTAX;
+	unsigned int op = AZO_TOKEN_OPERATOR_CODE (token);
+	if (op == AZO_OPERATOR_GT) {
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		return AZO_ERROR_NONE;
+	}
+	if (op == AZO_OPERATOR_SHIFT_RIGHT) {
+		unsigned int s = token->start;
+		token->start = s + 1;
+		token->end = s + 2;
+		token->type = AZO_TOKEN_OPERATOR | AZO_OPERATOR_GT;
+		return AZO_ERROR_NONE;
+	}
+	return AZO_PARSER_ERROR_SYNTAX;
+}
+
+/* Generic_arguments: < Type_expression [, Type_expression ...] >
+ * The head type is already on the parser stack; each argument is appended. */
+static unsigned int
+parse_generic_arguments (AZOParser *parser, AZOToken *token)
+{
+	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+	unsigned int n_args = 0;
+	unsigned int error = parse_type_expression (parser, token);
+	if (error) return error;
+	n_args += 1;
+	while (token->type == AZO_TOKEN_COMMA) {
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		error = parse_type_expression (parser, token);
+		if (error) return error;
+		n_args += 1;
+	}
+	unsigned int end = token->start;
+	error = close_generic_angle (parser, token);
+	if (error) return error;
+	if (n_args > 255) return AZO_PARSER_ERROR_SYNTAX;
+	AZONode *nodes[256];
+	for (unsigned int i = n_args; i > 0; i--) nodes[i] = parser_detach_last (parser);
+	nodes[0] = parser_detach_last (parser);
+	AZONode *app = azo_node_new (AZO_TERM_TYPE_SIGNATURE, AZO_TERM_GENERIC, nodes[0]->term.start, end);
+	AZONode *last = NULL;
+	for (unsigned int i = 0; i <= n_args; i++) {
+		if (!last) app->children = nodes[i];
+		else last->next = nodes[i];
+		last = nodes[i];
+	}
+	parser_append (parser, app);
+	return AZO_ERROR_NONE;
+}
+
+/* Array shorthand: [] wraps the current type (on the stack) into array<Type> */
+static unsigned int
+parse_array_shorthand (AZOParser *parser, AZOToken *token)
+{
+	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+	if (token->type != AZO_TOKEN_RIGHT_BRACKET) return AZO_PARSER_ERROR_SYNTAX;
+	unsigned int end = token->end;
+	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+	AZONode *inner = parser_detach_last (parser);
+	AZONode *array_head = new_named_reference (AZO_TERM_REFERENCE_VARIABLE, inner->term.start, inner->term.end, "array");
+	AZONode *app = azo_node_new_with_children (AZO_TERM_TYPE_SIGNATURE, AZO_TERM_GENERIC, inner->term.start, end, 2, array_head, inner);
+	parser_append (parser, app);
+	return AZO_ERROR_NONE;
+}
+
+/* Parse a type name path: WORD [. NAME ...]. Unlike the general expression parser this
+ * stops at '<', '[' and ',' (type-argument syntax) which an expression parse would
+ * consume as comparison/subscript/comma. Handles the two-word complex type names. */
+static unsigned int
+parse_type_path (AZOParser *parser, AZOToken *token, AZONode **result)
+{
+	if (!AZO_TOKEN_IS_WORD (token)) return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
+	unsigned int kw = azo_token_get_keyword (token, parser->src);
+	if ((kw != AZO_KEYWORD_NONE) && !AZO_KEYWORD_IS_PRIMITIVE_TYPE (kw)) return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
+	unsigned int start = token->start, end = token->end;
+	AZONode *node;
+	if (kw == AZO_KEYWORD_COMPLEX) {
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		unsigned int kw2 = azo_token_get_keyword (token, parser->src);
+		if ((kw2 != AZO_KEYWORD_FLOAT) && (kw2 != AZO_KEYWORD_DOUBLE)) return AZO_PARSER_ERROR_SYNTAX;
+		end = token->end;
+		node = new_named_reference (AZO_TERM_REFERENCE_VARIABLE, start, end, (kw2 == AZO_KEYWORD_FLOAT) ? "complex float" : "complex double");
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+	} else {
+		node = azo_node_new_reference (AZO_TERM_REFERENCE_VARIABLE, parser->src, token);
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+	}
+	while (AZO_TOKEN_IS_OPERATOR (token) && (AZO_TOKEN_OPERATOR_CODE (token) == AZO_OPERATOR_DOT)) {
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		if (!AZO_TOKEN_IS_WORD (token)) return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
+		AZONode *member = azo_node_new_reference (AZO_TERM_REFERENCE_MEMBER, parser->src, token);
+		end = token->end;
+		node = azo_node_new_with_children (AZO_TERM_REFERENCE, AZO_TERM_REFERENCE_PROPERTY, node->term.start, end, 2, node, member);
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+	}
+	*result = node;
+	return AZO_ERROR_NONE;
+}
+
+static unsigned int
+parse_type_expression (AZOParser *parser, AZOToken *token)
+{
+	/* Head name path (stops at '<', '[', ',') */
+	AZONode *head;
+	unsigned int error = parse_type_path (parser, token, &head);
+	if (error) return error;
+	parser_append (parser, head);
+	if (token_is_angle_open (token)) {
+		error = parse_generic_arguments (parser, token);
+		if (error) return error;
+	}
+	while (token_is_empty_subscript (parser, token)) {
+		error = parse_array_shorthand (parser, token);
+		if (error) return error;
+	}
+	return AZO_ERROR_NONE;
+}
+
+/*
+ * Lookahead: does a type expression followed by a bareword NAME start here?
+ * Disambiguates declarations/typed args (map<string,any> x) from comparison
+ * statements (a < b). Read-only - the tokenizer is position-based, so we scan a
+ * copy and leave the real token untouched.
+ */
+static unsigned int
+lookahead_type_then_name (AZOParser *parser, AZOToken *token)
+{
+	AZOToken t = *token;
+	if (!AZO_TOKEN_IS_WORD (&t)) return 0;
+	unsigned int kw = azo_token_get_keyword (&t, parser->src);
+	if ((kw != AZO_KEYWORD_NONE) && !AZO_KEYWORD_IS_PRIMITIVE_TYPE (kw)) return 0;
+	if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+	if (kw == AZO_KEYWORD_COMPLEX) {
+		/* complex float / complex double are two-word type names */
+		unsigned int kw2 = azo_token_get_keyword (&t, parser->src);
+		if ((kw2 != AZO_KEYWORD_FLOAT) && (kw2 != AZO_KEYWORD_DOUBLE)) return 0;
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+	}
+	while (AZO_TOKEN_IS_OPERATOR (&t) && (AZO_TOKEN_OPERATOR_CODE (&t) == AZO_OPERATOR_DOT)) {
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+		if (!AZO_TOKEN_IS_WORD (&t)) return 0;
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+	}
+	if (AZO_TOKEN_IS_OPERATOR (&t) && (AZO_TOKEN_OPERATOR_CODE (&t) == AZO_OPERATOR_LT)) {
+		int depth = 1;
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+		while (depth > 0) {
+			if (t.type == AZO_TOKEN_EOF) return 0;
+			if (AZO_TOKEN_IS_OPERATOR (&t)) {
+				unsigned int op = AZO_TOKEN_OPERATOR_CODE (&t);
+				if (op == AZO_OPERATOR_LT) depth += 1;
+				else if (op == AZO_OPERATOR_GT) depth -= 1;
+				else if (op == AZO_OPERATOR_SHIFT_RIGHT) depth -= 2;
+				else if (op == AZO_OPERATOR_SHIFT_LEFT) depth += 2;
+				else if (op == AZO_OPERATOR_GE) depth -= 1;
+				else if (op == AZO_OPERATOR_COMMA) { /* type-argument separator */ }
+				else return 0;
+			} else if (AZO_TOKEN_IS_WORD (&t) || AZO_TOKEN_IS_NUMBER (&t) || (t.type == AZO_TOKEN_TEXT)) {
+				/* type name component */
+			} else if ((t.type == AZO_TOKEN_COMMA) || AZO_TOKEN_IS_BRACKET (&t)) {
+				/* separator or array suffix */
+			} else {
+				return 0;
+			}
+			if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+		}
+	}
+	while (t.type == AZO_TOKEN_LEFT_BRACKET) {
+		AZOToken n = t;
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &n)) return 0;
+		if (n.type != AZO_TOKEN_RIGHT_BRACKET) return 0;
+		/* Skip both '[' and ']' */
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, &t)) return 0;
+	}
+	return AZO_TOKEN_IS_WORD (&t) && (azo_token_get_keyword (&t, parser->src) == AZO_KEYWORD_NONE);
+}
+
+/*
  * Parse a single argument definition
  *   Type NAME      (typed)
  *   Type... NAME   (typed variadic - has to be the last argument)
@@ -1739,7 +1972,7 @@ parse_argument_definition (AZOParser *parser, AZOToken *token, unsigned int *has
 	unsigned int result, start, is_vararg;
 	if (token->type == AZO_TOKEN_EOF) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
 	start = token->start;
-	result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+	result = parse_type_expression (parser, token);
 	if (result) return result;
 	if (token->type == AZO_TOKEN_EOF) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
 	/* Variadic argument - the ellipsis follows the element type */
@@ -1754,11 +1987,6 @@ parse_argument_definition (AZOParser *parser, AZOToken *token, unsigned int *has
 		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
 		right = parser_detach_last (parser);
 		left = parser_detach_last (parser);
-		if (!node_is_name_path (left)) {
-			azo_node_free_tree (left);
-			azo_node_free_tree (right);
-			return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
-		}
 		*has_type = 1;
 	} else {
 		if (is_vararg) {
@@ -1839,13 +2067,9 @@ parse_lambda (AZOParser *parser, AZOToken *token, unsigned int left_precedence, 
 		type = azo_node_new (AZO_TERM_EMPTY, AZO_TERM_GENERIC, token->start, token->end);
 		azo_tokenizer_get_next_token (&parser->tokenizer, token);
 	} else if (AZO_TOKEN_IS_WORD (token)) {
-		error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_MINIMUM);
+		error = parse_type_expression (parser, token);
 		if (error) return error;
 		type = parser_detach_last (parser);
-		if (!node_is_name_path (type)) {
-			azo_node_free_tree (type);
-			return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
-		}
 	} else {
 		/* Keep the offending token as anchor for error recovery */
 		return AZO_PARSER_ERROR_SYNTAX;
@@ -2034,10 +2258,9 @@ parse_new (AZOParser *parser, AZOToken *token)
 {
 	unsigned int start = token->start;
 	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
-	/* The class expression (member references bind tighter, calls are not consumed) */
-	unsigned int error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_FUNCTION);
+	/* The class expression (a type expression - generics/arrays resolve here) */
+	unsigned int error = parse_type_expression (parser, token);
 	if (error) return error;
-	if (!node_is_name_path (parser_peek_last (parser))) return AZO_PARSER_ERROR_INVALID_TYPE_EXPRESSION;
 	/* The constructor arguments */
 	if (token->type != AZO_TOKEN_LEFT_PARENTHESIS) return AZO_PARSER_ERROR_SYNTAX;
 	error = parse_list (parser, token);

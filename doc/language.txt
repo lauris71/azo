@@ -432,16 +432,60 @@ Map_literal:
   {:}
   {[Expression : Expression [, Expression : Expression ...]] }
 
-# A type expression evaluates to a class. Currently restricted to a NAME[.NAME...]
-# path that must be resolvable to a class at compile time through globals/global
-# namespaces (link time - the resolver reads namespace attributes directly; general
-# property/attribute access and value folding belong to the optimizer and runtime).
-# This keeps function signatures, member contexts and new targets statically known.
+# A type expression evaluates to a type. It is a NAME[.NAME...] path that must be
+# resolvable at compile time through globals/global namespaces (link time - the
+# resolver reads namespace attributes directly), optionally applied to type
+# arguments (generic instantiation) and/or an array suffix. The result is either a
+# plain class type or a parameterized type such as map<string, any>. This keeps
+# function signatures, member contexts and new targets statically known.
 # Future extension (not implemented): general type expressions evaluating to a class
 # at runtime - e.g. a variable declared with a runtime-resolved type behaves as
 # 'any' with a runtime type check at each assignment.
+#
+# Generic type application - Head<A, B, ...> instantiates a parameterized type.
+# The head resolves to a generic type (map, array, collection, ...) and the number
+# of type arguments must match its parameter count: map takes two (key, value),
+# array and collection take one. Type arguments are themselves type expressions and
+# nest (list<map<string, int32>>). Instantiated types are reified (not erased), so
+# container element types are enforced at run time as well as compile time.
+# Angle brackets are unambiguous here because a type expression only appears in a
+# type position, never where '<' could begin a comparison; when nesting closes two
+# generics at once the '>>' is split into two '>'.
+#
+# Array shorthand - a trailing [] is sugar for the array generic: int32[] is exactly
+# array<int32>. Suffixes nest right-to-left, so int32[][] is array<array<int32>>.
+# [] may follow type arguments too (map<string, int32>[] is array<map<string, int32>>).
 Type_expression:
+  Type_path [Generic_arguments] [Array_dimensions ...]
+
+Type_path:
   NAME [. NAME ...]
+
+Generic_arguments:
+  < Type_expression [, Type_expression ...] >
+
+Array_dimensions:
+  []
+
+# Typed collections are built by casting a literal with the 'as' operator (the
+# checked conversion - its type operand is a Type_expression, so it accepts generic
+# types):
+#   {1, 2, 3} as array<int8>
+#   {1, 2, 3} as int32[]              # the same, via the array shorthand
+#   {1: 2, 3: 4} as map<string, int32>
+# Each element/key/value is converted to the type argument like a call argument, but
+# for a literal the conversion must be exact - a lossy change (rounding or clamping)
+# throws. So {1,2,3} as array<int8> works (1,2,3 fit int8) while {1,300} as array<int8>
+# throws (300 does not fit int8) and {1,2.5} as array<int8> throws (2.5 would round).
+# This is what makes containers type-checked: the literal is turned into a typed
+# collection whose element/value type is the type argument (so its signature is
+# array<int8> etc.). The exact rule applies only to this literal construction - a later
+# element assignment converts exactly like a typed variable, so with int16[] a, a[0] =
+# 3.14 behaves as int16 b = 3.14 (not the strict literal rule).
+# Containers currently expose no visible constructor (no static 'new' property), so
+# 'new array<int32>(...)' / 'new map<...>(...)' do not work yet; casting a literal is
+# the way to build a typed collection. When container constructors land, 'new' will
+# become the general construction form and 'as' will remain the literal-cast path.
 
 # Assignments
 

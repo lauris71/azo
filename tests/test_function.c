@@ -842,12 +842,10 @@ test_object_class_init (TestObjectClass *klass)
 	/* Properties */
 	az_class_define_static_method_native_va ((AZClass *) klass, FUNC_NEW_STR, (const unsigned char *) "new", (void (*)()) test_object_new_str, TYPE_TESTOBJ, 1, AZ_TYPE_STRING);
 	az_class_define_static_method_native_va ((AZClass *) klass, FUNC_BUILD_STR, (const unsigned char *) "build", (void (*)()) test_object_build_str, TYPE_TESTOBJ, 1, AZ_TYPE_STRING);
-	az_class_define_property_function_packed ((AZClass *) klass, FUNC_PRINT_I32, (const unsigned char *) "print_i32", 0,
-        AZ_FIELD_INSTANCE, AZ_FIELD_READ_PACKED, AZ_FIELD_WRITE_PACKED,
-		ARIKKEI_OFFSET(TestObject,onPrint1), sig_i32);
-	az_class_define_property_function_packed ((AZClass *) klass, FUNC_PRINT_TOBJ_I32, (const unsigned char *) "print_tobj_i32", 0,
-        AZ_FIELD_INSTANCE, AZ_FIELD_READ_PACKED, AZ_FIELD_WRITE_PACKED,
-		ARIKKEI_OFFSET(TestObject,onPrint2), sig_tobj_i32);
+	az_class_define_property_packed ((AZClass *) klass, FUNC_PRINT_I32, (const unsigned char *) "print_i32", sig_i32->sig_type,
+        0, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_PACKED, ARIKKEI_OFFSET(TestObject,onPrint1));
+	az_class_define_property_packed ((AZClass *) klass, FUNC_PRINT_TOBJ_I32, (const unsigned char *) "print_tobj_i32", sig_tobj_i32->sig_type,
+        0, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_PACKED, ARIKKEI_OFFSET(TestObject,onPrint2));
 	az_class_define_static_method_native_va((AZClass *) klass, FUNC_INT, (const unsigned char *) "func", (void (*)()) test_object_func_int, AZ_TYPE_INT32, 1, AZ_TYPE_INT32);
 	az_class_define_static_method_native_va((AZClass *) klass, FUNC_OBJ_INT, (const unsigned char *) "func", (void (*)()) test_object_func_obj_str, AZ_TYPE_INT32, 2, TYPE_TESTOBJ, AZ_TYPE_STRING);
     az_class_define_property_packed((AZClass *) klass, PROP_ANY, (const uint8_t *) "prop", AZ_TYPE_ANY, 0, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_PACKED, ARIKKEI_OFFSET(TestObject, prop));

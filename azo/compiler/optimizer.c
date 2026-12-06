@@ -671,7 +671,7 @@ optimize_function_call(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 	const AZClass *def_class;
 	const AZImplementation *def_impl;
 	void *def_inst;
-	int idx = az_lookup_function (impl, inst, str, sig, &def_class, &def_impl, &def_inst);
+	int idx = az_lookup_function (impl, inst, str, sig->sig_type, &def_class, &def_impl, &def_inst);
 	az_function_signature_delete (sig);
 	if (idx < 0) return 0;
 	AZField *field = &def_class->props_self[idx];
@@ -785,7 +785,19 @@ optimize_cast(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsigned i
 {
 	assert(node->children);
 	assert(node->children->term.type == AZO_TERM_TYPE);
+	AZONode *type = node->children;
 	AZONode *expr = node->children->next;
+	/* Fuse an array/map literal 'as' a signatured collection into a typed creation:
+	 * keep the literal (marked typed) instead of folding it to an any constant, so the
+	 * compiler emits a NEW_ARRAY/NEW_MAP with the element/value type. */
+	if (AZ_TYPE_IS_SIGNATURE (type->type)) {
+		const AZSignature *sig = az_signature_from_type (type->type);
+		if (sig && (((sig->head_type == AZ_TYPE_LIST) && (expr->term.type == AZO_TERM_LITERAL_ARRAY)) ||
+			((sig->head_type == AZ_TYPE_MAP) && (expr->term.type == AZO_TERM_LITERAL_MAP)))) {
+			expr->type = type->type;
+			return optimize_children (opt, ctx, expr, flags);
+		}
+	}
 	int result = optimize_node(opt, ctx, expr, flags);
 	if (result) return result;
 	return 0;

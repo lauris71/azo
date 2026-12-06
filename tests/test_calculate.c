@@ -966,6 +966,56 @@ test_calculate(void)
         TEST_ASSERT_EQUAL_INT32(1, ret->children->value.v.int32_v);
         free_parse(&parser, src, tree);
     }
+	/* Generic type expressions (language.txt: Type_expression) resolve to signature types */
+	{
+		const AZImplementation *ret_impl;
+		AZValue ret_val;
+		/* array<int32> (1 param) resolves */
+		TEST_ASSERT(test_program(globals, "array<int32> a; return 1;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
+		/* array shorthand int32[] is array<int32> */
+		TEST_ASSERT(test_program(globals, "int32[] a; return 2;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(2, ret_val.int32_v);
+		/* map<K,V> (2 params) resolves */
+		TEST_ASSERT(test_program(globals, "map<string, any> m; return 3;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
+		/* nested generics (the '>>' is split into two closers) */
+		TEST_ASSERT(test_program(globals, "map<string, array<int32>> m; return 4;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(4, ret_val.int32_v);
+		/* array of map, via the shorthand following type arguments */
+		TEST_ASSERT(test_program(globals, "map<string, int32>[] a; return 5;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(5, ret_val.int32_v);
+		/* wrong arity is a compile error (map needs two type arguments) */
+		TEST_ASSERT(test_program(globals, "map<int32> m; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
+		/* non-generic head given type arguments is a compile error */
+		TEST_ASSERT(test_program(globals, "int32<int32> a; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
+	}
+	/* Typed collection built by casting a literal with 'as' - the literal + cast is
+	 * fused into a typed creation, so the value carries the element/value type */
+	{
+		const AZImplementation *ret_impl;
+		AZValue ret_val;
+		TEST_ASSERT(test_program(globals, "array<int32> a = {1,2,3} as array<int32>; return a[0];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
+		TEST_ASSERT(test_program(globals, "array<int8> a = {1,2,3} as array<int8>; return a[2];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
+		TEST_ASSERT(test_program(globals, "int8[] a = {4,5,6} as int8[]; return a[1];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(5, ret_val.int32_v);
+		/* typed map: key and value types */
+		TEST_ASSERT(test_program(globals, "map<string,int8> m = {\"a\":1, \"b\":2} as map<string,int8>; return m[\"a\"];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
+		/* elements must convert exactly: magnitude overflow and rounding throw */
+		TEST_ASSERT(test_program(globals, "array<int8> a = {1,300} as array<int8>; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT(globals->az_ctx.exc.type != AZ_EXCEPTION_NONE);
+		TEST_ASSERT(test_program(globals, "array<int8> a = {1,2.5} as array<int8>; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT(globals->az_ctx.exc.type != AZ_EXCEPTION_NONE);
+		/* the exact rule is only for literal construction */
+		TEST_ASSERT(test_program(globals, "int16[] a = {1,2,3.14} as int16[]; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT(globals->az_ctx.exc.type != AZ_EXCEPTION_NONE);
+		/* element assignment converts like a typed variable (int16 b = 3.14), not exact */
+		TEST_ASSERT(test_program(globals, "int16[] a = {0} as int16[]; a[0] = 3.14; return a[0];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
+	}
 	azo_context_delete(globals);
 }
 

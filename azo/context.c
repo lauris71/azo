@@ -396,6 +396,8 @@ azo_context_define_basic_types (AZOContext *ctx)
 	azo_context_define_class_by_str (ctx, (const unsigned char *) "function", AZ_TYPE_FUNCTION);
 
 	azo_context_define_class_by_str (ctx, (const unsigned char *) "array", AZ_TYPE_LIST);
+	azo_context_define_class_by_str (ctx, (const unsigned char *) "collection", AZ_TYPE_COLLECTION);
+	azo_context_define_class_by_str (ctx, (const unsigned char *) "map", AZ_TYPE_MAP);
 	/* Namespaced members */
 	AZONamespace *ns = azo_namespace_new ();
 	azo_context_define_by_str(ctx, (const unsigned char *) "az", AZ_IMPL_FROM_TYPE(AZO_TYPE_NAMESPACE), ns);

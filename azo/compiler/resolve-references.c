@@ -12,6 +12,7 @@
 
 #include <az/field.h>
 #include <az/function.h>
+#include <az/signature.h>
 #include <az/string.h>
 
 #include <az/classes/attrib-dict.h>
@@ -82,9 +83,57 @@ resolve_type_chain(AZOCompiler *comp, AZOResolveCtx *rctx, unsigned int silent, 
 	return NULL;
 }
 
+/* Resolve a generic type application (TYPE_SIGNATURE node): children[0] is the head
+ * name path, children[1..] the type arguments. The head resolves to a parameterized
+ * class typecode and each argument recursively to a typecode (plain or nested
+ * signature); az_signature_get_type interns the composite signature typecode. */
+static unsigned int
+resolve_type_application (AZOCompiler *comp, AZOResolveCtx *rctx, unsigned int silent, AZONode *node)
+{
+	AZONode *head = node->children;
+	if (!head) return 1;
+	AZValue head_val;
+	const AZImplementation *head_impl = resolve_type_chain (comp, rctx, silent, head, &head_val);
+	if (!head_impl) return 1;
+	if (AZ_IMPL_TYPE (head_impl) != AZ_TYPE_CLASS) {
+		if (!silent) azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, head->term.start, head->term.end, "Expression is not a class type\n");
+		az_value_clear (head_impl, &head_val);
+		return 1;
+	}
+	uint32_t head_type = AZ_CLASS_TYPE ((AZClass *) head_val.block);
+	az_value_clear (head_impl, &head_val);
+
+	unsigned int n_args = 0;
+	for (AZONode *a = head->next; a; a = a->next) n_args += 1;
+	if (n_args > 255) {
+		if (!silent) azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, node->term.start, node->term.end, "Too many type arguments\n");
+		return 1;
+	}
+	uint32_t arg_types[256];
+	unsigned int i = 0;
+	for (AZONode *a = head->next; a; a = a->next) {
+		if (azo_compiler_resolve_type_expression (comp, rctx, silent, a)) return 1;
+		arg_types[i++] = a->type;
+	}
+
+	uint32_t sig_type = az_signature_get_type (head_type, 0, n_args, arg_types);
+	if (!sig_type) {
+		if (!silent) azo_compiler_printf_message (comp, stderr, AZO_MESSAGE_ERROR, AZO_SUBSYSTEM_RESOLVER, node->term.start, node->term.end, "Invalid generic type (wrong number of type arguments?)\n");
+		return 1;
+	}
+
+	node->term.type = AZO_TERM_TYPE;
+	node->term.subtype = AZO_TERM_GENERIC;
+	node->type = sig_type;
+	az_packed_value_clear (&node->value);
+	azo_node_clear_children (node);
+	return 0;
+}
+
 int
 azo_compiler_resolve_type_expression(AZOCompiler *comp, AZOResolveCtx *rctx, unsigned int silent, AZONode *node)
 {
+	if (node->term.type == AZO_TERM_TYPE_SIGNATURE) return resolve_type_application (comp, rctx, silent, node);
 	AZValue val;
 	const AZImplementation *impl = resolve_type_chain(comp, rctx, silent, node, &val);
 	if (!impl) return 1;
