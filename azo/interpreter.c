@@ -348,7 +348,7 @@ convert_to_u32 (AZOInterpreter *intr, AZOInterpreterCtx *ictx, unsigned int *dst
 		*dst = (unsigned int) *((long long *) val);
 		return 1;
 	default:
-		EXCEPTION(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION(AZ_EXCEPTION_INVALID_VALUE);
 		return 0;
 	}
 	if (negative || overflow) {
@@ -601,7 +601,7 @@ interpret_STORE_VALUE(AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsig
 	unsigned int flags = ip[5];
 	CHECK_UNDERFLOW(1);
 	if (azo_datablock_set(ictx->shared_data, loc, azo_stack_impl_bw(&intr->stack, 0), azo_stack_instance_bw(&intr->stack, 0), flags) != AZ_OK) {
-		EXCEPTION_THROW(AZO_EXCEPTION_NOT_WRITABLE);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_ACCESS);
 	}
 	azo_stack_pop (&intr->stack, 1);
 	return ip + 6;
@@ -632,7 +632,7 @@ interpret_STORE_CAPTURE(AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uns
 	unsigned int flags = ip[5];
 	CHECK_UNDERFLOW(1);
 	if (azo_datablock_set(ictx->static_data, loc, azo_stack_impl_bw(&intr->stack, 0), azo_stack_instance_bw(&intr->stack, 0), flags) != AZ_OK) {
-		EXCEPTION_THROW(AZO_EXCEPTION_NOT_WRITABLE);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_ACCESS);
 	}
 	azo_stack_pop (&intr->stack, 1);
 	return ip + 6;
@@ -772,7 +772,7 @@ interpret_VA_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsig
 	const AZImplementation *idx_impl = azo_stack_impl_bw (&intr->stack, 0);
 	if (!idx_impl) EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	if (!convert_to_u32 (intr, ictx, &idx, idx_impl, azo_stack_value_bw(&intr->stack, 0), ip)) {
-		EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	unsigned int elem_base = intr->frames[intr->n_frames - 1].elem_base;
 	unsigned int n_extra = intr->frames[intr->n_frames - 1].locals - elem_base;
@@ -920,7 +920,7 @@ interpret_PROMOTE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t 
 	unsigned int type = azo_stack_uint32_bw(&intr->stack, 0);
 	/* fixme: Test clamped/rounded */
 	if (!azo_stack_convert_bw (&intr->stack, pos, type)) {
-		EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	azo_stack_pop (&intr->stack, 1);
 	return ip + 2;
@@ -942,7 +942,7 @@ interpret_convert (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t 
 		unsigned int mode = (intr->flags & AZO_INTR_FLAG_WRAP) ? AZO_CALCULATE_MODE_WRAP : AZO_CALCULATE_MODE_SATURATE;
 		unsigned int result_code = azo_calculate_convert (mode, to_type, from_type, from_val, &to_val, &flags);
 		if (result_code == AZO_CALCULATE_INVALID_TYPE) {
-			EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 		}
 		if (flags & AZO_CALCULATE_FLAG_MAGNITUDE) {
 			if (strict) {
@@ -976,10 +976,10 @@ interpret_convert (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t 
 		if (az_type_is_assignable_to (azo_stack_type_bw (&intr->stack, 0), to_type)) {
 			return ip + 5;
 		}
-		EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	if (!azo_stack_convert_bw(&intr->stack, 0, to_type)) {
-		EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	return ip + 5;
 }
@@ -1579,7 +1579,7 @@ interpret_INVOKE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *
 		return NULL;
 	}
 	if (result != AZ_OK) {
-		EXCEPTION_THROW(azo_exception_from_az_error(result));
+		EXCEPTION_THROW(az_get_exception_from_result(result));
 	}
 	azo_stack_push_value_transfer (&intr->stack, ret_val.impl, &ret_val.v);
 	return ip + 2;
@@ -1670,7 +1670,7 @@ interpret_LOAD_ARRAY_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, con
 	}
 	AZListImplementation *list_impl = (AZListImplementation *) iface_impl;
 	if (!convert_to_u32 (intr, ictx, &idx, idx_impl, azo_stack_value_bw(&intr->stack, 0), ip)) {
-		EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	if (idx >= az_collection_get_size(&list_impl->collection_impl, list_inst)) {
 		EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_BOUNDS);
@@ -1707,7 +1707,7 @@ interpret_WRITE_ARRAY_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	}
 	AZListImplementation *list_impl = (AZListImplementation *) iface_impl;
 	if (!convert_to_u32 (intr, ictx, &idx, idx_impl, azo_stack_value_bw (&intr->stack, 1), ip)) {
-		EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 	}
 	if (idx >= az_collection_get_size (&list_impl->collection_impl, list_inst)) {
 		EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_BOUNDS);
@@ -1716,9 +1716,9 @@ interpret_WRITE_ARRAY_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	if (result != AZ_OK) {
 		if (result == AZ_NOT_IMPLEMENTED) {
 			/* The list type does not support writing */
-			EXCEPTION_THROW(AZO_EXCEPTION_NOT_WRITABLE);
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_ACCESS);
 		}
-		EXCEPTION_THROW(azo_exception_from_az_error (result));
+		EXCEPTION_THROW(az_get_exception_from_result (result));
 	}
 	azo_stack_pop (&intr->stack, 2);
 	return ip + 1;
@@ -1768,7 +1768,7 @@ interpret_LOAD_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const
 		AZListImplementation *list_impl = (AZListImplementation *) list_iface;
 		unsigned int idx;
 		if (!convert_to_u32 (intr, ictx, &idx, key_impl, azo_stack_value_bw(&intr->stack, 0), ip)) {
-			EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 		}
 		if (idx >= az_collection_get_size(&list_impl->collection_impl, list_inst)) {
 			EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_BOUNDS);
@@ -1810,7 +1810,7 @@ interpret_WRITE_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, cons
 		AZListImplementation *list_impl = (AZListImplementation *) list_iface;
 		unsigned int idx;
 		if (!convert_to_u32 (intr, ictx, &idx, key_impl, azo_stack_value_bw(&intr->stack, 1), ip)) {
-			EXCEPTION_THROW(AZO_EXCEPTION_INVALID_CONVERSION);
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 		}
 		if (idx >= az_collection_get_size(&list_impl->collection_impl, list_inst)) {
 			EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_BOUNDS);
@@ -1827,9 +1827,9 @@ interpret_WRITE_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, cons
 	}
 	if (result != AZ_OK) {
 		if (result == AZ_NOT_IMPLEMENTED) {
-			EXCEPTION_THROW(AZO_EXCEPTION_NOT_WRITABLE);
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_ACCESS);
 		}
-		EXCEPTION_THROW(azo_exception_from_az_error (result));
+		EXCEPTION_THROW(az_get_exception_from_result (result));
 	}
 	azo_stack_pop (&intr->stack, 2);
 	return ip + 1;
@@ -2011,7 +2011,7 @@ interpret_SET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 			}
 		}
 	} else {
-		//7azo_exception_set (&intr->exc, AZO_EXCEPTION_INVALID_PROPERTY, 1UL << AZO_EXCEPTION_INVALID_PROPERTY, ip);
+		//7azo_exception_set (&intr->exc, AZ_EXCEPTION_NOT_FOUND, 1UL << AZ_EXCEPTION_NOT_FOUND, ip);
 		//return NULL;
 	}
 	if (result) azo_stack_pop (&intr->stack, 3);

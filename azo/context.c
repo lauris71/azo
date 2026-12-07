@@ -416,25 +416,38 @@ azo_context_define_basic_types (AZOContext *ctx)
 	uint64_t cat_io = azo_context_register_exception_category_by_str(ctx, (const uint8_t *) "IOException");
 	assert(cat_io == AZ_EXCEPTION_CATEGORY_IO);
 	uint64_t cat_arithmetic = azo_context_register_exception_category_by_str(ctx, (const uint8_t *) "ArithmeticException");
-	/* AZ exceptions */
+	assert(cat_arithmetic == AZO_EXCEPTION_CATEGORY_ARITHMETIC);
+	/* AZ exceptions - registration order mirrors AZExceptionType */
 	unsigned int exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "SystemFailure", cat_system);
+	assert(exc == AZ_EXCEPTION_SYSTEM);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "OutOfMemory", cat_system);
+	assert(exc == AZ_EXCEPTION_OUT_OF_MEMORY);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "NullDereference", cat_runtime);
+	assert(exc == AZ_EXCEPTION_NULL_DEREFERENCE);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "InvalidType", cat_runtime);
+	assert(exc == AZ_EXCEPTION_INVALID_TYPE);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "InvalidValue", cat_runtime);
+	assert(exc == AZ_EXCEPTION_INVALID_VALUE);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "OutOfBounds", cat_runtime);
+	assert(exc == AZ_EXCEPTION_OUT_OF_BOUNDS);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "SignatureMismatch", cat_runtime);
 	assert(exc == AZ_EXCEPTION_SIGNATURE_MISMATCH);
-	/* AZO exceptions */
+	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "NotFound", cat_runtime);
+	assert(exc == AZ_EXCEPTION_NOT_FOUND);
+	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "InvalidAccess", cat_runtime);
+	assert(exc == AZ_EXCEPTION_INVALID_ACCESS);
+	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "NotSupported", cat_runtime);
+	assert(exc == AZ_EXCEPTION_NOT_SUPPORTED);
+	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "IoError", cat_io);
+	assert(exc == AZ_EXCEPTION_IO_ERROR);
+	/* AZO exceptions - types continue from AZ_NUM_EXCEPTIONS */
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "ChangeOfMagnitude", cat_arithmetic);
+	assert(exc == AZO_EXCEPTION_CHANGE_OF_MAGNITUDE);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "ChangeOfPrecision", cat_arithmetic);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "NotFinite", cat_arithmetic);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "IntegerOverflow", cat_arithmetic);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "DivideByZero", cat_arithmetic);
 	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "StackOverflow", cat_runtime);
-	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "InvalidConversion", cat_runtime);
-	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "InvalidProperty", cat_runtime);
-	exc = azo_context_register_exception_by_str(ctx, (const uint8_t *) "NotWritable", cat_runtime);
-	assert(exc == AZO_EXCEPTION_NOT_WRITABLE);
+	assert(exc == AZO_EXCEPTION_STACK_OVERFLOW);
 }
 

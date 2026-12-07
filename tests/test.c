@@ -382,7 +382,7 @@ test_language(void)
         "ofs.print(\"A\");\n"
         "try {\n"
         "  defer { ofs.print(\"D\"); }\n"
-        "  throw InvalidProperty();\n"
+        "  throw NotFound();\n"
         "} catch (e : IOException) {\n"
         "  ofs.print(\"C\");\n"
         "}\n"
@@ -391,7 +391,7 @@ test_language(void)
         AZValue ret_val;
 		az_buffer_output_stream_reset(bostream);
         TEST_ASSERT(test_program(ctx, src, 1, arg_names, arg_impls, arg_vals, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-        TEST_ASSERT_EQUAL_UINT(AZO_EXCEPTION_INVALID_PROPERTY, ctx->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_UINT(AZ_EXCEPTION_NOT_FOUND, ctx->az_ctx.exc.type);
 		char *str = strndup((const char *) bostream->buffer, bostream->pos);
 		TEST_ASSERT_EQUAL_STRING("AD", str);
 		free(str);
@@ -459,7 +459,9 @@ test_language(void)
         TEST_ASSERT_EQUAL_UINT(AZ_EXCEPTION_NONE, ctx->az_ctx.exc.type);
 		char *str = strndup((const char *) bostream->buffer, (bostream->pos < 30) ? bostream->pos : 30);
 		fprintf(stderr, "Output: %s\n", str);
-		TEST_ASSERT_EQUAL_STRING("12\n8\nInstance of AZOStackTrace", str);
+		char expected[64];
+		snprintf(expected, sizeof(expected), "%u\n%u\nInstance of AZOStackTrace", (unsigned int) AZO_EXCEPTION_DIVIDE_BY_ZERO, (unsigned int) AZO_EXCEPTION_CATEGORY_ARITHMETIC);
+		TEST_ASSERT_EQUAL_STRING(expected, str);
 		free(str);
     }
     azo_context_delete(ctx);

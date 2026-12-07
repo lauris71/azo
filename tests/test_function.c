@@ -382,7 +382,7 @@ test_function(void)
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.noSuchFunction(1,2,3);\n";
         TEST_ASSERT(test_program_with_this(globals, src, NULL, NULL, 4, arg_names, arg_impls, arg_vals, AZ_TYPE_NONE, &ret_impl, &ret_val) == 0);
-        TEST_ASSERT_EQUAL_UINT32(AZO_EXCEPTION_INVALID_PROPERTY, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NOT_FOUND, globals->az_ctx.exc.type);
     }
     /* Clearly wrong signature fails */
     {

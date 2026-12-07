@@ -28,6 +28,9 @@ typedef struct _AZOExceptionDef AZOExceptionDef;
 extern "C" {
 #endif
 
+/* Arithmetic category (the az categories are AZ_EXCEPTION_CATEGORY_*) */
+#define AZO_EXCEPTION_CATEGORY_ARITHMETIC 0b1000
+
 struct _AZOExceptionDef {
 	/* AZ_EXCEPTION_NONE means it is a category */
 	uint32_t type;

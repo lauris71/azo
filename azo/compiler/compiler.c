@@ -243,7 +243,7 @@ compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lv
 		unsigned int finished = azo_code_write_JMP32 (code, JMP_32_IF, 0, expr);
 		ctx->n_stack -= 1;
 		/* [instance, key, value] */
-		azo_code_write_EXCEPTION (code, AZO_EXCEPTION_INVALID_PROPERTY, expr);
+		azo_code_write_EXCEPTION (code, AZ_EXCEPTION_NOT_FOUND, expr);
 		/* [] */
 		azo_code_update_JMP32 (code, finished);
 	} else if (lval->type == LVALUE_ATTRIBUTE) {
@@ -505,7 +505,7 @@ compile_call_property_or_attribute_ (AZOCompiler *comp, AZOCompilerContext *ctx,
 	/* Value */
 	azo_code_update_JMP32 (code, no_static_function);
 	azo_code_update_JMP32 (code, not_active_obj);
-	azo_code_write_EXCEPTION (code, AZO_EXCEPTION_INVALID_PROPERTY, func);
+	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_NOT_FOUND, func);
 	finished_3 = azo_code_write_JMP32 (code, JMP_32, 0, func);
 	azo_code_update_JMP32 (code, invalid_type);
 	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_INVALID_TYPE, func);
@@ -548,7 +548,7 @@ compile_call_static (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *
 
 	/* [inst, inst, name, arg1..., null] */
 	azo_code_update_JMP32 (code, not_exact_sig);
-	azo_code_write_EXCEPTION (code, AZO_EXCEPTION_INVALID_PROPERTY, name);
+	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_NOT_FOUND, name);
 	azo_code_update_JMP32 (code, finished);
 	return 1;
 }
@@ -695,7 +695,7 @@ compile_call_property (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode
 	 * were already reconciled at the end of compile_call_property_lookup) */
 	azo_code_write_POP (code, 1, name);
 	/* [arg1...] */
-	azo_code_write_EXCEPTION (code, AZO_EXCEPTION_INVALID_PROPERTY, name);
+	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_NOT_FOUND, name);
 	compiler_update_jmp_chain(comp, ctx, finished);
 	return result;
 }

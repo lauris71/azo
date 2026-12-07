@@ -480,7 +480,7 @@ test_calculate(void)
             "int8 x = a;\n"
             "return x;\n",
             0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-        TEST_ASSERT_EQUAL_UINT32(AZO_EXCEPTION_INVALID_CONVERSION, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_INVALID_VALUE, globals->az_ctx.exc.type);
     }
 	/* Interface roundtrip: function -> any -> function does not double-box */
     {
