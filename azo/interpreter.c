@@ -1877,7 +1877,7 @@ interpret_GET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	}
 	/* Try simple property */
-	if (az_get_property_by_key (impl, inst, key->str, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+	if (az_get_property_by_key (0, impl, inst, key->str, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 		/* Ordinary property */
 		azo_stack_pop (&intr->stack, 2);
 		azo_stack_push_value_transfer (&intr->stack, intr->vals[0].packed_val.impl, &intr->vals[0].packed_val.v);
@@ -1901,15 +1901,15 @@ interpret_GET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	/* Try static property */
 	if (AZ_IMPL_TYPE(impl) == AZ_TYPE_CLASS) {
 		AZClass *klass = (AZClass *) inst;
-		const AZClass *sub_class;
+		unsigned int def_type;
 		const AZImplementation *prop_impl;
-		int idx = az_lookup_property (&klass->impl, NULL, key, &sub_class, &prop_impl, NULL);
+		int idx = az_lookup_property (0, &klass->impl, NULL, key, &def_type, &prop_impl, NULL);
 		if (idx >= 0) {
-			AZField *field = &sub_class->props_self[idx];
+			AZField *field = &az_type_get_head_class (def_type)->props_self[idx];
 			if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
 				/* Field is instance */
 			} else {
-				if (az_get_property_by_id (sub_class, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+				if (az_get_property_by_id (def_type, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 					azo_stack_pop (&intr->stack, 2);
 					azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
 					return ip + 1;
@@ -1944,13 +1944,13 @@ interpret_GET_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	if (!impl) {
 		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	}
-	const AZClass *def_class;
+	unsigned int def_type;
 	const AZImplementation *sub_impl;
 	void *sub_inst;
-	int idx = az_lookup_function(impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig->sig_type, &def_class, &sub_impl, &sub_inst);
+	int idx = az_lookup_function (0, impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig->sig_type, &def_type, &sub_impl, &sub_inst);
 	if (idx >= 0) {
 		AZOValue64 val;
-		if (az_get_property_by_id(def_class, sub_impl, sub_inst, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
+		if (az_get_property_by_id(def_type, sub_impl, sub_inst, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
 			azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
 			return ip + 2;
 		}
@@ -1976,34 +1976,36 @@ interpret_SET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 		az_boxed_interface_unbox(&impl, &inst);
 	}
 	AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
-	const AZClass *def_class;
+	unsigned int def_type;
 	const AZImplementation *sub_impl;
 	void *sub_inst;
-	int idx = az_lookup_property (impl, inst, key, &def_class, &sub_impl, &sub_inst);
+	int idx = az_lookup_property (0, impl, inst, key, &def_type, &sub_impl, &sub_inst);
 	if (idx >= 0) {
-		AZField *prop = &def_class->props_self[idx];
+		AZField *prop = &az_type_get_head_class (def_type)->props_self[idx];
+		/* The declared type specialized against the query */
+		unsigned int spec_type = az_type_specialize (prop->type, def_type);
 		unsigned int type = azo_stack_type_bw (&intr->stack, 0);
-		if (!type && (AZ_TYPE_IS_REFERENCE(prop->type) || AZ_TYPE_IS_INTERFACE(prop->type))) {
-			result = !az_set_property_by_id(def_class, sub_impl, sub_inst, idx, NULL, NULL);
+		if (!type && (AZ_TYPE_IS_REFERENCE(spec_type) || AZ_TYPE_IS_INTERFACE(spec_type))) {
+			result = !az_set_property_by_id(def_type, sub_impl, sub_inst, idx, NULL, NULL);
 			if (result) {
 				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 			}
-		} else if (!az_type_is_assignable_to (type, prop->type)) {
+		} else if (!az_type_is_assignable_to (type, spec_type)) {
 			/* fixme: No need for double copy, unless we want to use packed value conversion */
 			intr->vals[0].impl = NULL;
 			intr->vals[1].impl = NULL;
 			az_packed_value_set_from_impl_value (&intr->vals[0].packed_val, azo_stack_impl_bw (&intr->stack, 0), azo_stack_value_bw (&intr->stack, 0));
-			if (az_packed_value_convert (&intr->vals[1].packed_val, intr->vals[0].packed_val.impl, &intr->vals[0].packed_val.v, prop->type, AZ_CONVERT_CONDITIONAL) != AZ_CONVERSION_FAILED) {
+			if (az_packed_value_convert (&intr->vals[1].packed_val, intr->vals[0].packed_val.impl, &intr->vals[0].packed_val.v, spec_type, AZ_CONVERT_CONDITIONAL) != AZ_CONVERSION_FAILED) {
 				const AZImplementation *val_impl;
 				void *val_inst = az_value_get_inst (intr->vals[1].packed_val.impl, &intr->vals[1].packed_val.v, &val_impl);
-				result = !az_set_property_by_id (def_class, sub_impl, sub_inst, idx, val_impl, val_inst);
+				result = !az_set_property_by_id (def_type, sub_impl, sub_inst, idx, val_impl, val_inst);
 				az_packed_value_clear (&intr->vals[1].packed_val);
 			} else {
 				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 			}
 			az_packed_value_clear (&intr->vals[0].packed_val);
 		} else {
-			result = !az_set_property_by_id (def_class, sub_impl, sub_inst, idx, azo_stack_impl_bw (&intr->stack, 0), azo_stack_instance_bw (&intr->stack, 0));
+			result = !az_set_property_by_id (def_type, sub_impl, sub_inst, idx, azo_stack_impl_bw (&intr->stack, 0), azo_stack_instance_bw (&intr->stack, 0));
 			if (!result) {
 				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
 			}
@@ -2025,7 +2027,7 @@ interpret_GET_STATIC_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	AZString *key;
 	AZClass *klass;
 	int idx;
-	const AZClass *sub_class;
+	unsigned int def_type;
 	const AZImplementation *prop_impl;
 	CHECK_TYPE_EXACT(1, AZ_TYPE_CLASS);
 	CHECK_TYPE_EXACT(0, AZ_TYPE_STRING);
@@ -2033,13 +2035,13 @@ interpret_GET_STATIC_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 	key = (AZString *) azo_stack_instance_bw (&intr->stack, 0);
 	klass = (AZClass *) azo_stack_instance_bw (&intr->stack, 1);
 
-	idx = az_lookup_property (&klass->impl, NULL, key, &sub_class, &prop_impl, NULL);
+	idx = az_lookup_property (0, &klass->impl, NULL, key, &def_type, &prop_impl, NULL);
 	if (idx < 0) {
-		AZField *field = &sub_class->props_self[idx];
+		AZField *field = &az_type_get_head_class (def_type)->props_self[idx];
 		if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
 			/* No such field or field is instance */
 		} else {
-			if (az_get_property_by_id (sub_class, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+			if (az_get_property_by_id (def_type, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 				azo_stack_pop (&intr->stack, 2);
 				azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
 				return ip + 1;
@@ -2069,11 +2071,11 @@ interpret_GET_STATIC_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 		arg_types[i] = azo_stack_type_bw (&intr->stack, n_args - 1 - i);
 	}
 	const AZFunctionSignature *sig = az_function_signature_new(0, AZ_TYPE_ANY, n_args, arg_types);
-	const AZClass *def_class;
-	int idx = az_lookup_function(&klass->impl, NULL, key, sig->sig_type, &def_class, NULL, NULL);
+	unsigned int def_type;
+	int idx = az_lookup_function (0, &klass->impl, NULL, key, sig->sig_type, &def_type, NULL, NULL);
 	if (idx >= 0) {
 		AZOValue64 val;
-		if (az_get_property_by_id(def_class, &klass->impl, NULL, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
+		if (az_get_property_by_id(def_type, &klass->impl, NULL, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
 			azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
 			return ip + 2;
 		}

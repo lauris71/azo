@@ -479,17 +479,17 @@ optimize_property(AZOOptimizer *opt, AZONode *expr, const AZClass *klass, const 
 	 * REFERENCE -> CONSTANT
 	 * 
 	 */
-	const AZClass *def_class;
+	unsigned int def_type;
 	const AZImplementation *def_impl;
 	void *def_inst;
-	int idx = az_lookup_property (impl, inst, str, &def_class, &def_impl, &def_inst);
+	int idx = az_lookup_property (0, impl, inst, str, &def_type, &def_impl, &def_inst);
 	if (idx >= 0) {
-		AZField *field = &def_class->props_self[idx];
+		AZField *field = &az_type_get_head_class (def_type)->props_self[idx];
 		if (!inst && (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE)) return 0;
 		if (!impl && (AZ_FIELD_SPEC(field) == AZ_FIELD_IMPLEMENTATION)) return 0;
 		if (AZ_FIELD_IS_FINAL(field) && !AZ_FIELD_IS_FUNCTION(field)) {
 			az_packed_value_clear(&expr->value);
-			if (az_get_property_by_id (def_class, def_impl, def_inst, idx, &expr->value.impl, &expr->value.v, 16)) {
+			if (az_get_property_by_id (def_type, def_impl, def_inst, idx, &expr->value.impl, &expr->value.v, 16)) {
 				fprintf (stderr, "resolve_member: Property %s is not readable\n", str->str);
 				return 1;
 			}
@@ -668,19 +668,19 @@ optimize_function_call(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 	}
 	/* Lookup function */
 	AZFunctionSignature *sig = az_function_signature_new(AZ_CLASS_TYPE(klass), AZ_TYPE_ANY, n_args, arg_types);
-	const AZClass *def_class;
+	unsigned int def_type;
 	const AZImplementation *def_impl;
 	void *def_inst;
-	int idx = az_lookup_function (impl, inst, str, sig->sig_type, &def_class, &def_impl, &def_inst);
+	int idx = az_lookup_function (0, impl, inst, str, sig->sig_type, &def_type, &def_impl, &def_inst);
 	az_function_signature_delete (sig);
 	if (idx < 0) return 0;
-	AZField *field = &def_class->props_self[idx];
+	AZField *field = &az_type_get_head_class (def_type)->props_self[idx];
 	if (!AZ_FIELD_IS_FINAL(field)) return 0;
 	assert(AZ_FIELD_IS_FUNCTION(field));
 	/* Found a final function with proper signature */
 	const AZImplementation *prop_impl;
 	AZValue64 prop_val;
-	if (!az_get_property_by_id (def_class, def_impl, def_inst, idx, &prop_impl, &prop_val.value, 64)) {
+	if (!az_get_property_by_id (def_type, def_impl, def_inst, idx, &prop_impl, &prop_val.value, 64)) {
 		fprintf (stderr, "azo_compiler_resolve_function_call: Property %s is not readable\n", str->str);
 		return 1;
 	}
