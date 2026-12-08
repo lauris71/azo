@@ -9,6 +9,7 @@
 #include <az/function.h>
 #include <az/io/buffer-output-stream.h>
 #include <az/io/os-output-stream.h>
+#include <az/classes/active-object.h>
 
 #include <azo/source.h>
 #include <azo/parser.h>

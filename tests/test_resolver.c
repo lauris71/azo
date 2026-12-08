@@ -4,6 +4,7 @@
 
 #include <az/az.h>
 #include <az/object.h>
+#include <az/classes/active-object.h>
 
 #include <azo/source.h>
 #include <azo/parser.h>

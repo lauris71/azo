@@ -22,6 +22,7 @@ typedef struct _AZOContextFull AZOContextFull;
 #include <az/string.h>
 #include <az/value.h>
 #include <az/extend.h>
+#include <az/classes/active-object.h>
 
 #include "context.h"
 #include "namespace.h"

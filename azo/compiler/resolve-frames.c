@@ -15,6 +15,7 @@
 #include <az/field.h>
 #include <az/classes/value-array.h>
 #include <az/classes/active-object.h>
+#include <az/classes/active-object.h>
 
 #include <azo/compiler/compiler.h>
 #include <azo/node.h>

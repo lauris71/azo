@@ -1,3 +1,5 @@
+#include <az/classes/active-object.h>
+#include <az/object.h>
 #define __AZO_DATABLOCK_C__
 
 #include <azo/datablock.h>

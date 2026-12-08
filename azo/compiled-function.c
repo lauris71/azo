@@ -16,6 +16,7 @@
 #include <arikkei/arikkei-utils.h>
 
 #include <az/class.h>
+#include <az/classes/active-object.h>
 #include <az/field.h>
 #include <az/packed-value.h>
 #include <az/private.h>

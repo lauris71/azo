@@ -12,6 +12,8 @@ typedef struct _AZOSourceClass AZOSourceClass;
 
 #define AZO_TYPE_SOURCE azo_source_get_type ()
 
+#include <stdio.h>
+
 #include <az/object.h>
 #include <az/types.h>
 
