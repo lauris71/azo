@@ -344,6 +344,9 @@ resolve_new (AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *node)
 	if (result) return result;
 
 	/* Replace with: FUNCTION_CALL(STATIC)->(class, "new", ARGS) */
+	/* Keep the fully specialized type (e.g. array_list<int32>) on the call node so the
+	 * 'new' lookup can be parameterized; the type expression collapses to the class */
+	unsigned int specialized = type->type;
 	type->term.type = AZO_TERM_CONSTANT;
 	az_packed_value_set(&type->value, AZ_IMPL_FROM_TYPE(AZ_TYPE_CLASS), AZ_CLASS_FROM_TYPE(type->type));
 	type->type = AZ_TYPE_CLASS;
@@ -353,6 +356,7 @@ resolve_new (AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *node)
 	name->next = args;
 	node->term.type = AZO_TERM_FUNCTION_CALL;
 	node->term.subtype = AZO_TERM_FUNCTION_CALL_STATIC;
+	node->type = specialized;
 	az_packed_value_clear(&node->value);
 	return 0;
 }

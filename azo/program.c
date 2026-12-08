@@ -216,7 +216,9 @@ azo_program_interpret(AZOProgram *prog, AZOInterpreter *intr, AZODataBlock *stat
 	} else {
 		azo_interpreter_run_frame(intr, &ictx);
 	}
-	if (AZ_SIGNATURE_RET_TYPE(prog->signature)) {
+	/* A return value is only meaningful when the program returned normally - do not
+	 * copy it out when it exits with an uncaught exception (the slot is undefined) */
+	if (AZ_SIGNATURE_RET_TYPE(prog->signature) && !intr->ctx->az_ctx.exc.type) {
 		if (ret_val) {
 			const AZImplementation *ignored_impl;
 			az_value_transfer (intr->vals[0].impl, ret_impl ? ret_impl : &ignored_impl, ret_val, ret_size, &intr->vals[0].v.value);

@@ -16,8 +16,9 @@ typedef struct _AZOContextFull AZOContextFull;
 #include <arikkei/arikkei-utils.h>
 
 #include <az/classes/active-object.h>
-#include <az/collections/list.h>
-#include <az/collections/map.h>
+#include <az/collections/array-list.h>
+#include <az/collections/hash-map.h>
+#include <az/collections/hash-set.h>
 #include <az/string.h>
 #include <az/value.h>
 #include <az/extend.h>
@@ -396,6 +397,7 @@ azo_context_define_basic_types (AZOContext *ctx)
 	azo_context_define_class_by_str (ctx, (const unsigned char *) "function", AZ_TYPE_FUNCTION);
 
 	azo_context_define_class_by_str (ctx, (const unsigned char *) "array", AZ_TYPE_LIST);
+	azo_context_define_class_by_str (ctx, (const unsigned char *) "list", AZ_TYPE_LIST);
 	azo_context_define_class_by_str (ctx, (const unsigned char *) "collection", AZ_TYPE_COLLECTION);
 	azo_context_define_class_by_str (ctx, (const unsigned char *) "map", AZ_TYPE_MAP);
 	/* Namespaced members */
@@ -406,6 +408,10 @@ azo_context_define_basic_types (AZOContext *ctx)
 	azo_namespace_define_class_by_str(ns, (const unsigned char *) "collection", AZ_TYPE_COLLECTION);
 	azo_namespace_define_class_by_str(ns, (const unsigned char *) "array", AZ_TYPE_LIST);
 	azo_namespace_define_class_by_str(ns, (const unsigned char *) "map", AZ_TYPE_MAP);
+	azo_namespace_define_class_by_str(ns, (const unsigned char *) "set", AZ_TYPE_SET);
+	azo_namespace_define_class_by_str(ns, (const unsigned char *) "ArrayList", AZ_TYPE_ARRAY_LIST);
+	azo_namespace_define_class_by_str(ns, (const unsigned char *) "HashSet", AZ_TYPE_HASH_SET);
+	azo_namespace_define_class_by_str(ns, (const unsigned char *) "HashMap", AZ_TYPE_HASH_MAP);
 	azo_namespace_define_class_by_str(ns, (const unsigned char *) "ActiveObject", AZ_TYPE_ACTIVE_OBJECT);
 	azo_namespace_define_class_by_str(ns, (const unsigned char *) "Exception", AZO_TYPE_EXCEPTION);
 

@@ -1016,6 +1016,18 @@ test_calculate(void)
 		TEST_ASSERT(test_program(globals, "int16[] a = {0} as int16[]; a[0] = 3.14; return a[0];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
 		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
 	}
+	/* Parametrized new + method lookup by instance type (hidden-receiver 'new') */
+	{
+		const AZImplementation *ret_impl;
+		AZValue ret_val;
+		/* typed assignment: the ArrayList<int32> is viewed as list<int32> */
+		TEST_ASSERT(test_program(globals, "list<int32> l = new az.ArrayList<int32>(10); return 1;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
+		/* method lookup by instance type: insert/get specialize to (int64, elem)/elem.
+		 * new az.ArrayList<int32>(10) is size 0 (10 = reserved capacity), so insert to grow */
+		TEST_ASSERT(test_program(globals, "list<int32> l = new az.ArrayList<int32>(10); l.insert(0, 5); return l.get(0);", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+		TEST_ASSERT_EQUAL_INT(5, ret_val.int32_v);
+	}
 	azo_context_delete(globals);
 }
 

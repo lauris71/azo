@@ -487,7 +487,7 @@ compile_call_property_or_attribute_ (AZOCompiler *comp, AZOCompilerContext *ctx,
 	azo_code_write_REMOVE (code, n_args, 1, func);
 	ctx->n_stack -= (1);
 	/* Class, String, Arguments */
-	azo_code_write_GET_STATIC_FUNCTION(code, n_args, func);
+	azo_code_write_GET_STATIC_FUNCTION(code, n_args, 0, func);
 	ctx->n_stack += 1;
 	/* Class, String, Arguments, Function | null */
 	azo_code_compile_last_is_none (ctx, code, &no_static_function, NULL, func);
@@ -518,7 +518,7 @@ compile_call_property_or_attribute_ (AZOCompiler *comp, AZOCompilerContext *ctx,
 }
 
 static unsigned int
-compile_call_static (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *inst, const AZONode *name, const AZONode *list, unsigned int n_args, AZOSource *src)
+compile_call_static (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *inst, const AZONode *name, const AZONode *list, unsigned int n_args, unsigned int type, AZOSource *src)
 {
 	unsigned int not_exact_sig, finished;
 	AZOCode *code = &ctx->frame->code;
@@ -526,7 +526,7 @@ compile_call_static (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *
 	//azo_compiler_write_DEBUG_STRING(comp, ctx, "static", name);
 	//azo_compiler_write_DEBUG_STACK(comp, ctx, name);
 	/* [inst, name, arg1...] */
-	azo_code_write_GET_STATIC_FUNCTION(code, n_args, name);
+	azo_code_write_GET_STATIC_FUNCTION(code, n_args, type, name);
 	ctx->n_stack += 1;
 	/* [inst, name, arg1..., func|null] */
 	azo_code_compile_type_is_immediate (ctx, code, AZO_TC_TYPE_EQUALS_IMMEDIATE, 0, AZ_TYPE_NONE, &not_exact_sig, NULL, name);
@@ -786,7 +786,16 @@ compile_function_call_member (AZOCompiler *comp, AZOCompilerContext *ctx, const 
 			compile_call_property_or_attribute(comp, ctx, node, list, n_args, src);
 			break;
 		case AZO_TERM_FUNCTION_CALL_STATIC:
-			compile_call_static(comp, ctx, base, name, list, n_args, src);
+			/* 'new' is parameterized by the constructed type (resolve_new keeps it in
+			 * node->type) so the wrapper 'new' is found; other static calls resolve
+			 * against the class (lookup type 0 -> query_type_of) */
+			{
+				unsigned int lookup_type = 0;
+				if (name->value.v.string && !strcmp ((const char *) name->value.v.string->str, "new")) {
+					lookup_type = node->type;
+				}
+				compile_call_static(comp, ctx, base, name, list, n_args, lookup_type, src);
+			}
 			break;
 		default:
 			fprintf (stderr, "compile_function_call_member: Unknown function call type %u\n", node->term.subtype);

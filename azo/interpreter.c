@@ -1909,7 +1909,7 @@ interpret_GET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 			if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
 				/* Field is instance */
 			} else {
-				if (az_get_property_by_id (def_type, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+				if (az_get_property_by_id (0, def_type, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 					azo_stack_pop (&intr->stack, 2);
 					azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
 					return ip + 1;
@@ -1944,16 +1944,14 @@ interpret_GET_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	if (!impl) {
 		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	}
-	unsigned int def_type;
-	const AZImplementation *sub_impl;
-	void *sub_inst;
-	int idx = az_lookup_function (0, impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key, sig->sig_type, &def_type, &sub_impl, &sub_inst);
-	if (idx >= 0) {
-		AZOValue64 val;
-		if (az_get_property_by_id(def_type, sub_impl, sub_inst, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
-			azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
-			return ip + 2;
-		}
+	AZOValue64 val;
+	/* az_get_function_by_key honors the type-capture frontend: a hidden-receiver
+	 * method (specialized get/set) gets an AZSpecializedMethod proxy that prepends
+	 * the query typecode at invoke. type 0 lets the instance supply its signature
+	 * (az_instance_get_signature), so the specialization follows the instance type. */
+	if (az_get_function_by_key (0, impl, azo_stack_instance_bw (&intr->stack, n_args + 1), key->str, sig->sig_type, &val.impl, &val.v.value, 64) == AZ_OK) {
+		azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
+		return ip + 2;
 	}
 	azo_stack_push_value (&intr->stack, NULL, NULL);
 	return ip + 2;
@@ -2041,7 +2039,7 @@ interpret_GET_STATIC_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 		if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
 			/* No such field or field is instance */
 		} else {
-			if (az_get_property_by_id (def_type, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
+			if (az_get_property_by_id (0, def_type, prop_impl, NULL, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
 				azo_stack_pop (&intr->stack, 2);
 				azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
 				return ip + 1;
@@ -2061,6 +2059,8 @@ static const unsigned char *
 interpret_GET_STATIC_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
 	unsigned int n_args = ip[1];
+	uint32_t type;
+	memcpy (&type, ip + 2, 4);
 	CHECK_TYPE_EXACT(n_args + 1, AZ_TYPE_CLASS);
 	CHECK_TYPE_EXACT(n_args, AZ_TYPE_STRING);
 	AZClass *klass = (AZClass *) azo_stack_instance_bw (&intr->stack, n_args + 1);
@@ -2071,17 +2071,16 @@ interpret_GET_STATIC_FUNCTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, co
 		arg_types[i] = azo_stack_type_bw (&intr->stack, n_args - 1 - i);
 	}
 	const AZFunctionSignature *sig = az_function_signature_new(0, AZ_TYPE_ANY, n_args, arg_types);
-	unsigned int def_type;
-	int idx = az_lookup_function (0, &klass->impl, NULL, key, sig->sig_type, &def_type, NULL, NULL);
-	if (idx >= 0) {
-		AZOValue64 val;
-		if (az_get_property_by_id(def_type, &klass->impl, NULL, idx, &val.impl, &val.v.value, 64) == AZ_OK) {
-			azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
-			return ip + 2;
-		}
+	AZOValue64 val;
+	/* az_get_function_by_key honors the type-capture frontend: for a hidden-receiver
+	 * slot (the specialized 'new') it binds the query type into an AZSpecializedMethod
+	 * proxy that prepends the receiver at invoke, so the arity is the call shape */
+	if (az_get_function_by_key (type, &klass->impl, NULL, key->str, sig->sig_type, &val.impl, &val.v.value, 64) == AZ_OK) {
+		azo_stack_push_value_transfer (&intr->stack, val.impl, &val.v.value);
+		return ip + 6;
 	}
 	azo_stack_push_value (&intr->stack, NULL, NULL);
-	return ip + 2;
+	return ip + 6;
 }
 
 static const unsigned char *

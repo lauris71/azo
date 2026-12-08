@@ -289,9 +289,9 @@ azo_code_write_SET_PROPERTY(AZOCode *code, const AZONode *node)
 }
 
 static inline void
-azo_code_write_GET_STATIC_FUNCTION(AZOCode *code, unsigned int n_args, const AZONode *node)
+azo_code_write_GET_STATIC_FUNCTION(AZOCode *code, unsigned int n_args, unsigned int type, const AZONode *node)
 {
-	azo_code_write_ic_u8(code, AZO_TC_GET_STATIC_FUNCTION, n_args, node);
+	azo_code_write_ic_u8_u32(code, AZO_TC_GET_STATIC_FUNCTION, n_args, type, node);
 }
 
 static inline void

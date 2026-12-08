@@ -489,7 +489,7 @@ optimize_property(AZOOptimizer *opt, AZONode *expr, const AZClass *klass, const 
 		if (!impl && (AZ_FIELD_SPEC(field) == AZ_FIELD_IMPLEMENTATION)) return 0;
 		if (AZ_FIELD_IS_FINAL(field) && !AZ_FIELD_IS_FUNCTION(field)) {
 			az_packed_value_clear(&expr->value);
-			if (az_get_property_by_id (def_type, def_impl, def_inst, idx, &expr->value.impl, &expr->value.v, 16)) {
+			if (az_get_property_by_id (0, def_type, def_impl, def_inst, idx, &expr->value.impl, &expr->value.v, 16)) {
 				fprintf (stderr, "resolve_member: Property %s is not readable\n", str->str);
 				return 1;
 			}
@@ -680,7 +680,7 @@ optimize_function_call(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, u
 	/* Found a final function with proper signature */
 	const AZImplementation *prop_impl;
 	AZValue64 prop_val;
-	if (!az_get_property_by_id (def_type, def_impl, def_inst, idx, &prop_impl, &prop_val.value, 64)) {
+	if (!az_get_property_by_id (0, def_type, def_impl, def_inst, idx, &prop_impl, &prop_val.value, 64)) {
 		fprintf (stderr, "azo_compiler_resolve_function_call: Property %s is not readable\n", str->str);
 		return 1;
 	}
