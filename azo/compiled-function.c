@@ -114,7 +114,18 @@ compiled_function_invoke (const AZFunctionImplementation *impl, void *inst, unsi
 
 	azo_context_clear_exception((AZOContext *) ctx);
 
-	azo_program_interpret(cfunc->prog, cfunc->ctx->intr, &cfunc->static_data, n_args, args, data, ret_impl, ret_val, ret_size);
+	if (cfunc->flags & AZO_COMPILED_FUNCTION_FLAG_SKIP_RECEIVER) {
+		/* The signature carries a leading receiver argument that the member
+		 * call machinery passes but the lambda body does not expect - the
+		 * receiver was bound into the closure at creation (this capture) */
+		if (n_args < 1) {
+			az_object_unref ((AZObject *) cfunc);
+			return AZ_EXCEPTION_SIGNATURE_MISMATCH;
+		}
+		azo_program_interpret(cfunc->prog, cfunc->ctx->intr, &cfunc->static_data, n_args - 1, args + 1, data, ret_impl, ret_val, ret_size);
+	} else {
+		azo_program_interpret(cfunc->prog, cfunc->ctx->intr, &cfunc->static_data, n_args, args, data, ret_impl, ret_val, ret_size);
+	}
 
 	az_object_unref ((AZObject *) cfunc);
 

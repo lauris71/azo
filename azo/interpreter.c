@@ -20,6 +20,7 @@
 
 #include <az/classes/active-object.h>
 #include <az/boxed-interface.h>
+#include <az/boxed-value.h>
 #include <az/properties.h>
 #include <az/private.h>
 #include <az/class.h>
@@ -27,6 +28,7 @@
 #include <az/collections/list.h>
 #include <az/collections/map.h>
 #include <az/collections/hash-map.h>
+#include <az/collections/hash-set.h>
 #include <az/primitives.h>
 #include <az/string.h>
 #include <az/function.h>
@@ -407,19 +409,6 @@ interpret_EXCEPTION (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsign
 {
 	uint32_t type;
 	memcpy (&type, ip + 1, 4);
-	if (*ip == AZO_TC_EXCEPTION_IF) {
-		CHECK_TYPE_EXACT(0, AZ_TYPE_BOOLEAN);
-		if(!azo_stack_boolean_bw(&intr->stack, 0)) {
-			azo_stack_pop (&intr->stack, 1);
-			return ip + 5;
-		}
-	} else if (*ip == AZO_TC_EXCEPTION_IF_NOT) {
-		CHECK_TYPE_EXACT(0, AZ_TYPE_BOOLEAN);
-		if (azo_stack_boolean_bw(&intr->stack, 0)) {
-			azo_stack_pop (&intr->stack, 1);
-			return ip + 5;
-		}
-	}
 	EXCEPTION_THROW(type);
 	return NULL;
 }
@@ -787,19 +776,22 @@ interpret_VA_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsig
 	return ip + 1;
 }
 
-/* Instance-aware "implements" test: the static type relation first, then
- * delegating classes (boxed interfaces) answer interface queries per instance */
+/* Get the effective type of a value: signature if instance has one, else plain type */
 static unsigned int
-type_implements_instance (AZOInterpreter *intr, unsigned int pos, unsigned int type)
+value_effective_type (AZOInterpreter *intr, unsigned int pos)
 {
-	unsigned int vtype = azo_stack_type_bw (&intr->stack, pos);
-	if (!vtype) return 0;
-	if (az_type_implements (vtype, type)) return 1;
 	const AZImplementation *impl = azo_stack_impl_bw (&intr->stack, pos);
-	if (AZ_CLASS_FROM_IMPL (impl)->delegate_idx) {
-		return az_instance_get_interface (impl, azo_stack_instance_bw (&intr->stack, pos), type, NULL) != NULL;
+	void *inst = azo_stack_instance_bw (&intr->stack, pos);
+	if (!impl) return 0;
+	
+	/* Check if instance has a signature (typed collections) */
+	unsigned int sig_type = az_instance_get_signature (impl, inst);
+	if (sig_type) {
+		return sig_type;
 	}
-	return 0;
+	
+	/* Plain type */
+	return AZ_IMPL_TYPE (impl);
 }
 
 static const unsigned char *
@@ -810,18 +802,14 @@ interpret_TYPE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip
 	CHECK_UNDERFLOW(pos + 1);
 	CHECK_TYPE_EXACT(0, AZ_TYPE_UINT32);
 	uint32_t type = azo_stack_uint32_bw(&intr->stack, 0);
+	const AZImplementation *impl = azo_stack_impl_bw (&intr->stack, pos);
+	void *inst = azo_stack_instance_bw (&intr->stack, pos);
 	switch (ip[0]) {
-	case AZO_TC_TYPE_EQUALS:
-		result = (azo_stack_type_bw (&intr->stack, pos) == type);
-		break;
 	case AZO_TC_TYPE_IS:
-		result = azo_stack_type_bw (&intr->stack, pos) ? az_type_is_a (azo_stack_type_bw (&intr->stack, pos), type) : 0;
-		break;
-	case AZO_TC_TYPE_IS_SUPER:
-		result = (type) ? az_type_is_a (type, azo_stack_type_bw (&intr->stack, pos)) : 0;
+		result = az_instance_is_a (impl, inst, type);
 		break;
 	case AZO_TC_TYPE_IMPLEMENTS:
-		result = type_implements_instance (intr, pos, type);
+		result = az_instance_implements (impl, inst, type);
 		break;
 	}
 	azo_stack_pop (&intr->stack, 1);
@@ -836,18 +824,17 @@ interpret_TYPE_IMMEDIATE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const u
 	pos = ip[1];
 	CHECK_UNDERFLOW(pos + 1);
 	memcpy (&type, ip + 2, 4);
+	const AZImplementation *impl = azo_stack_impl_bw (&intr->stack, pos);
+	void *inst = azo_stack_instance_bw (&intr->stack, pos);
 	switch (ip[0]) {
 	case AZO_TC_TYPE_EQUALS_IMMEDIATE:
-		result = (azo_stack_type_bw (&intr->stack, pos) == type);
+		result = (value_effective_type(intr, pos) == type);
 		break;
 	case AZO_TC_TYPE_IS_IMMEDIATE:
-		result = azo_stack_type_bw (&intr->stack, pos) ? az_type_is_a (azo_stack_type_bw (&intr->stack, pos), type) : 0;
-		break;
-	case AZO_TC_TYPE_IS_SUPER_IMMEDIATE:
-		result = az_type_is_a (type, azo_stack_type_bw (&intr->stack, pos));
+		result = az_instance_is_a(impl, inst, type);
 		break;
 	case AZO_TC_TYPE_IMPLEMENTS_IMMEDIATE:
-		result = type_implements_instance (intr, pos, type);
+		result = az_instance_implements (impl, inst, type);
 		break;
 	}
 	azo_stack_push_value (&intr->stack, AZ_IMPL_FROM_TYPE(AZ_TYPE_BOOLEAN), &result);
@@ -895,18 +882,6 @@ interpret_JMP_32_COND (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsi
 	case JMP_32_IF_NOT:
 		CHECK_TYPE_EXACT(0, AZ_TYPE_BOOLEAN);
 		if (!azo_stack_boolean_bw(&intr->stack, 0)) dst += raddr;
-		break;
-	case JMP_32_IF_ZERO:
-		CHECK_TYPE_EXACT(0, AZ_TYPE_INT32);
-		if (azo_stack_int32_bw(&intr->stack, 0) == 0) dst += raddr;
-		break;
-	case JMP_32_IF_POSITIVE:
-		CHECK_TYPE_EXACT(0, AZ_TYPE_INT32);
-		if (azo_stack_int32_bw(&intr->stack, 0) > 0) dst += raddr;
-		break;
-	case JMP_32_IF_NEGATIVE:
-		CHECK_TYPE_EXACT(0, AZ_TYPE_INT32);
-		if (azo_stack_int32_bw(&intr->stack, 0) < 0) dst += raddr;
 		break;
 	}
 	azo_stack_pop (&intr->stack, 1);
@@ -1092,101 +1067,122 @@ interpret_IDENTICAL (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_
 }
 
 static const unsigned char *
-interpret_COMPARE_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+interpret_COMPARE_LT_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
 {
-	unsigned int type;
-	const AZValue *lhs, *rhs;
-	int result;
+	unsigned int type, code;
+	AZValue result;
 	type = AZ_TYPE_FROM_INDEX(ip[1]);
 	CHECK_TYPE_EXACT(0, type);
 	CHECK_TYPE_EXACT(1, type);
-	lhs = azo_stack_value_bw (&intr->stack, 1);
-	rhs = azo_stack_value_bw (&intr->stack, 0);
-	switch (type) {
-	case AZ_TYPE_INT8:
-		result = (lhs->int8_v < rhs->int8_v) ? -1 : (lhs->int8_v > rhs->int8_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT8:
-		result = (lhs->uint8_v < rhs->uint8_v) ? -1 : (lhs->uint8_v > rhs->uint8_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_INT16:
-		result = (lhs->int16_v < rhs->int16_v) ? -1 : (lhs->int16_v > rhs->int16_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT16:
-		result = (lhs->uint16_v < rhs->uint16_v) ? -1 : (lhs->uint16_v > rhs->uint16_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_INT32:
-		result = (lhs->int32_v < rhs->int32_v) ? -1 : (lhs->int32_v > rhs->int32_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT32:
-		result = (lhs->uint32_v < rhs->uint32_v) ? -1 : (lhs->uint32_v > rhs->uint32_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_INT64:
-		result = (lhs->int64_v < rhs->int64_v) ? -1 : (lhs->int64_v > rhs->int64_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT64:
-		result = (lhs->uint64_v < rhs->uint64_v) ? -1 : (lhs->uint64_v > rhs->uint64_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_FLOAT:
-		result = (lhs->float_v < rhs->float_v) ? -1 : (lhs->float_v > rhs->float_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_DOUBLE:
-		result = (lhs->double_v < rhs->double_v) ? -1 : (lhs->double_v > rhs->double_v) ? 1 : 0;
-		break;
-	default:
-		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
-	}
+	code = azo_compare_typed (type, azo_stack_value_bw (&intr->stack, 1), azo_stack_value_bw (&intr->stack, 0), AZO_TERM_COMPARISON_LT, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
 	azo_stack_pop (&intr->stack, 2);
-	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_INT32), &result);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
 	return ip + 2;
 }
 
 static const unsigned char *
-interpret_COMPARE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+interpret_COMPARE_LE_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
 {
-	unsigned int type;
-	const AZValue *lhs, *rhs;
-	int result;
-	CHECK_UNDERFLOW(2);
-	type = azo_stack_type_bw (&intr->stack, 0);
-	lhs = azo_stack_value_bw (&intr->stack, 1);
-	rhs = azo_stack_value_bw (&intr->stack, 0);
-	switch (type) {
-	case AZ_TYPE_INT8:
-		result = (lhs->int8_v < rhs->int8_v) ? -1 : (lhs->int8_v > rhs->int8_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT8:
-		result = (lhs->uint8_v < rhs->uint8_v) ? -1 : (lhs->uint8_v > rhs->uint8_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_INT16:
-		result = (lhs->int16_v < rhs->int16_v) ? -1 : (lhs->int16_v > rhs->int16_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT16:
-		result = (lhs->uint16_v < rhs->uint16_v) ? -1 : (lhs->uint16_v > rhs->uint16_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_INT32:
-		result = (lhs->int32_v < rhs->int32_v) ? -1 : (lhs->int32_v > rhs->int32_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT32:
-		result = (lhs->uint32_v < rhs->uint32_v) ? -1 : (lhs->uint32_v > rhs->uint32_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_INT64:
-		result = (lhs->int64_v < rhs->int64_v) ? -1 : (lhs->int64_v > rhs->int64_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_UINT64:
-		result = (lhs->uint64_v < rhs->uint64_v) ? -1 : (lhs->uint64_v > rhs->uint64_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_FLOAT:
-		result = (lhs->float_v < rhs->float_v) ? -1 : (lhs->float_v > rhs->float_v) ? 1 : 0;
-		break;
-	case AZ_TYPE_DOUBLE:
-		result = (lhs->double_v < rhs->double_v) ? -1 : (lhs->double_v > rhs->double_v) ? 1 : 0;
-		break;
-	default:
-		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
-	}
+	unsigned int type, code;
+	AZValue result;
+	type = AZ_TYPE_FROM_INDEX(ip[1]);
+	CHECK_TYPE_EXACT(0, type);
+	CHECK_TYPE_EXACT(1, type);
+	code = azo_compare_typed (type, azo_stack_value_bw (&intr->stack, 1), azo_stack_value_bw (&intr->stack, 0), AZO_TERM_COMPARISON_LE, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
 	azo_stack_pop (&intr->stack, 2);
-	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_INT32), &result);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
+	return ip + 2;
+}
+
+static const unsigned char *
+interpret_COMPARE_GT_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+{
+	unsigned int type, code;
+	AZValue result;
+	type = AZ_TYPE_FROM_INDEX(ip[1]);
+	CHECK_TYPE_EXACT(0, type);
+	CHECK_TYPE_EXACT(1, type);
+	code = azo_compare_typed (type, azo_stack_value_bw (&intr->stack, 1), azo_stack_value_bw (&intr->stack, 0), AZO_TERM_COMPARISON_GT, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	azo_stack_pop (&intr->stack, 2);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
+	return ip + 2;
+}
+
+static const unsigned char *
+interpret_COMPARE_GE_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+{
+	unsigned int type, code;
+	AZValue result;
+	type = AZ_TYPE_FROM_INDEX(ip[1]);
+	CHECK_TYPE_EXACT(0, type);
+	CHECK_TYPE_EXACT(1, type);
+	code = azo_compare_typed (type, azo_stack_value_bw (&intr->stack, 1), azo_stack_value_bw (&intr->stack, 0), AZO_TERM_COMPARISON_GE, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	azo_stack_pop (&intr->stack, 2);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
+	return ip + 2;
+}
+
+static const unsigned char *
+interpret_COMPARE_LT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+{
+	AZValue result;
+	unsigned int code;
+	CHECK_UNDERFLOW(2);
+	code = azo_compare_binary (azo_stack_impl_bw (&intr->stack, 1), (const AZValue *) azo_stack_value_bw (&intr->stack, 1),
+		azo_stack_impl_bw (&intr->stack, 0), (const AZValue *) azo_stack_value_bw (&intr->stack, 0),
+		AZO_TERM_COMPARISON_LT, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	azo_stack_pop (&intr->stack, 2);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
+	return ip + 1;
+}
+
+static const unsigned char *
+interpret_COMPARE_LE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+{
+	AZValue result;
+	unsigned int code;
+	CHECK_UNDERFLOW(2);
+	code = azo_compare_binary (azo_stack_impl_bw (&intr->stack, 1), (const AZValue *) azo_stack_value_bw (&intr->stack, 1),
+		azo_stack_impl_bw (&intr->stack, 0), (const AZValue *) azo_stack_value_bw (&intr->stack, 0),
+		AZO_TERM_COMPARISON_LE, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	azo_stack_pop (&intr->stack, 2);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
+	return ip + 1;
+}
+
+static const unsigned char *
+interpret_COMPARE_GT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+{
+	AZValue result;
+	unsigned int code;
+	CHECK_UNDERFLOW(2);
+	code = azo_compare_binary (azo_stack_impl_bw (&intr->stack, 1), (const AZValue *) azo_stack_value_bw (&intr->stack, 1),
+		azo_stack_impl_bw (&intr->stack, 0), (const AZValue *) azo_stack_value_bw (&intr->stack, 0),
+		AZO_TERM_COMPARISON_GT, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	azo_stack_pop (&intr->stack, 2);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
+	return ip + 1;
+}
+
+static const unsigned char *
+interpret_COMPARE_GE (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+{
+	AZValue result;
+	unsigned int code;
+	CHECK_UNDERFLOW(2);
+	code = azo_compare_binary (azo_stack_impl_bw (&intr->stack, 1), (const AZValue *) azo_stack_value_bw (&intr->stack, 1),
+		azo_stack_impl_bw (&intr->stack, 0), (const AZValue *) azo_stack_value_bw (&intr->stack, 0),
+		AZO_TERM_COMPARISON_GE, &result);
+	if (code != AZO_COMPARE_OK) EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	azo_stack_pop (&intr->stack, 2);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
 	return ip + 1;
 }
 
@@ -1461,43 +1457,6 @@ static const unsigned char *
 interpret_SHIFT_RIGHT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
 	return interpret_binary_shift (intr, ictx, ip, AZO_TERM_ARITHMETIC_SHIFT_RIGHT);
-}
-
-static const unsigned char *
-interpret_MIN_MAX_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
-{
-	unsigned int remove;
-	unsigned int type = AZ_TYPE_FROM_INDEX(ip[1]);
-	CHECK_TYPE_EXACT(0, type);
-	CHECK_TYPE_EXACT(1, type);
-	AZValue *lhs = azo_stack_value_bw (&intr->stack, 1);
-	AZValue *rhs = azo_stack_value_bw (&intr->stack, 0);
-	if (type == AZ_TYPE_INT8) {
-		remove = lhs->int8_v > rhs->int8_v;
-	} else if (type == AZ_TYPE_UINT8) {
-		remove = lhs->uint8_v > rhs->uint8_v;
-	} else if (type == AZ_TYPE_INT16) {
-		remove = lhs->int16_v > rhs->int16_v;
-	} else if (type == AZ_TYPE_UINT16) {
-		remove = lhs->uint16_v > rhs->uint16_v;
-	} else if (type == AZ_TYPE_INT32) {
-		remove = lhs->int32_v > rhs->int32_v;
-	} else if (type == AZ_TYPE_UINT32) {
-		remove = lhs->uint32_v > rhs->uint32_v;
-	} else if (type == AZ_TYPE_INT64) {
-		remove = lhs->int64_v > rhs->int64_v;
-	} else if (type == AZ_TYPE_UINT64) {
-		remove = lhs->uint64_v > rhs->uint64_v;
-	} else if (type == AZ_TYPE_FLOAT) {
-		remove = lhs->float_v > rhs->float_v;
-	} else if (type == AZ_TYPE_DOUBLE) {
-		remove = lhs->double_v > rhs->double_v;
-	} else {
-		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
-	}
-	if (ip[0] == AZO_TC_MAX_TYPED) remove = !remove;
-	azo_stack_remove (&intr->stack, intr->stack.length - 1 - remove, 1);
-	return ip + 2;
 }
 
 static const unsigned char *
@@ -1838,19 +1797,48 @@ interpret_WRITE_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, cons
 }
 
 static const unsigned char *
-interpret_GET_GLOBAL (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+interpret_NEW_SET (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
-	AZString *key;
-	CHECK_TYPE_EXACT(0, AZ_TYPE_STRING);
-	key = (AZString *) azo_stack_instance_bw (&intr->stack, 0);
-	if ((intr->vals[0].impl = azo_context_lookup (intr->ctx, key, &intr->vals[0].v.value, 64))) {
-		azo_stack_pop (&intr->stack, 1);
-		azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v.value);
-		intr->vals[0].impl = NULL;
-	} else {
-		azo_stack_pop (&intr->stack, 1);
-		azo_stack_push_value (&intr->stack, NULL, NULL);
+	CHECK_UNDERFLOW(2);
+	unsigned int size, el_type;
+	AZHashSet *hset;
+	AZClass *hset_class;
+	/* Signature arg (element type) on top, then the size */
+	CHECK(azo_stack_type_bw(&intr->stack, 0) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
+	el_type = *((unsigned int *) azo_stack_value_bw (&intr->stack, 0));
+	CHECK(azo_stack_type_bw(&intr->stack, 1) == AZ_TYPE_UINT32, AZ_EXCEPTION_INVALID_TYPE);
+	size = *((unsigned int *) azo_stack_value_bw (&intr->stack, 1));
+	azo_stack_pop (&intr->stack, 2);
+	hset = az_hash_set_new (NULL, NULL, el_type, (size < 3) ? 3 : size, az_hash_set_get_seed (), 0);
+	if (!hset) EXCEPTION_THROW(AZ_EXCEPTION_OUT_OF_MEMORY);
+	hset_class = az_type_get_class (AZ_TYPE_HASH_SET);
+	azo_stack_push_instance (&intr->stack, &hset_class->impl, hset);
+	az_hash_set_unref (hset);
+	return ip + 1;
+}
+
+static const unsigned char *
+interpret_WRITE_SET_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(2);
+	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 1);
+	const AZImplementation *el_impl = azo_stack_impl_bw (&intr->stack, 0);
+	if (!obj_impl || !el_impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	}
+	void *set_inst;
+	const AZImplementation *set_iface = az_instance_get_interface (obj_impl, azo_stack_instance_bw (&intr->stack, 1), AZ_TYPE_SET, &set_inst);
+	if (!set_iface) {
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	}
+	int result = az_set_add ((AZSetImplementation *) set_iface, set_inst, el_impl, azo_stack_instance_bw (&intr->stack, 0));
+	if (result != AZ_OK) {
+		if (result == AZ_NOT_IMPLEMENTED) {
+			EXCEPTION_THROW(AZ_EXCEPTION_INVALID_ACCESS);
+		}
+		EXCEPTION_THROW(az_get_exception_from_result (result));
+	}
+	azo_stack_pop (&intr->stack, 1);
 	return ip + 1;
 }
 
@@ -2016,40 +2004,96 @@ interpret_SET_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uin
 	return ip + 1;
 }
 
-/* Class, String -> Value */
+/*
+ * SET_MEMBER_PROPERTY
+ * [instance, key, value]
+ *
+ * A this-captured lambda is being stored into a property. The lambda's signature
+ * is checked against the property's declared function signature: an exact match
+ * is a plain store, a match of the lambda against the signature with its leading
+ * receiver argument elided rewrites the lambda's signature to the full member
+ * form and sets the skip-receiver flag, so later member calls (which pass the
+ * receiver) invoke the lambda body without it (the receiver is already captured
+ * as this). A match of neither fails with INVALID_TYPE.
+ */
 
 static const unsigned char *
-interpret_GET_STATIC_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
+interpret_SET_MEMBER_PROPERTY (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
 {
-	AZString *key;
-	AZClass *klass;
-	int idx;
-	AZPropertyDef def;
-	CHECK_TYPE_EXACT(1, AZ_TYPE_CLASS);
-	CHECK_TYPE_EXACT(0, AZ_TYPE_STRING);
-	CHECK_UNDERFLOW(2);
-	key = (AZString *) azo_stack_instance_bw (&intr->stack, 0);
-	klass = (AZClass *) azo_stack_instance_bw (&intr->stack, 1);
-
-	idx = az_lookup_property (0, &klass->impl, NULL, key, &def);
-	if (idx < 0) {
-		AZField *field = &az_type_get_head_class (def.def_type)->props_self[idx];
-		if (AZ_FIELD_SPEC(field) == AZ_FIELD_INSTANCE) {
-			/* No such field or field is instance */
-		} else {
-			if (az_get_property_by_id (0, &def, idx, &intr->vals[0].impl, &intr->vals[0].v.value, 64) == AZ_OK) {
-				azo_stack_pop (&intr->stack, 2);
-				azo_stack_push_value_transfer (&intr->stack, intr->vals[0].impl, &intr->vals[0].v);
-				return ip + 1;
-			} else {
-				/* Field is not readable */
-			}
-		}
+	/* INSTANCE STRING VALUE */
+	CHECK_TYPE_EXACT(1, AZ_TYPE_STRING);
+	CHECK_UNDERFLOW(3);
+	unsigned int result = 0;
+	AZString *key = (AZString *) azo_stack_instance_bw (&intr->stack, 1);
+	const AZImplementation *impl = azo_stack_impl_bw (&intr->stack, 2);
+	if (!impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
 	}
-	azo_stack_pop (&intr->stack, 2);
-	azo_stack_push_value (&intr->stack, NULL, NULL);
+	void *inst = azo_stack_instance_bw (&intr->stack, 2);
+	if (impl == &AZBoxedInterfaceKlass.klass.impl) {
+		az_boxed_interface_unbox(&impl, &inst);
+	}
+	AZPropertyDef def;
+	int idx = az_lookup_property (0, impl, inst, key, &def);
+	if (idx < 0) {
+		/* Not found: leave the inputs for the caller (property-or-attribute chains
+		 * fall through to the attribute path) and report failure */
+		azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &(unsigned int) { 0 });
+		return ip + 1;
+	}
+	AZField *prop = &az_type_get_head_class (def.def_type)->props_self[idx];
+	unsigned int spec_type = az_type_specialize (prop->type, def.def_type);
+	const AZImplementation *val_impl = azo_stack_impl_bw (&intr->stack, 0);
+	void *val_inst = azo_stack_instance_bw (&intr->stack, 0);
+	if (val_impl == &AZBoxedValueKlass.klass.impl) {
+		AZBoxedValue *boxed = (AZBoxedValue *) val_inst;
+		val_impl = &boxed->klass->impl;
+		val_inst = &boxed->val;
+	}
+	if (val_impl && (AZ_IMPL_TYPE (val_impl) == AZO_TYPE_COMPILED_FUNCTION)) {
+		/* The assigned value is a compiled closure: only its function signature
+		 * can be rewritten, so the member-form adaptation applies to it alone */
+		AZOCompiledFunction *cfunc = (AZOCompiledFunction *) val_inst;
+		const AZFunctionSignature *closure_sig = cfunc->signature;
+		if (AZ_TYPE_IS_SIGNATURE (spec_type)) {
+			const AZFunctionSignature *slot_sig = az_signature_from_type (spec_type);
+			if (slot_sig && az_function_signature_is_assignable_to (closure_sig, slot_sig, 1)) {
+				/* Exact (or assignable) match - store as is */
+				result = !az_set_property_by_id (&def, idx, val_impl, val_inst);
+			} else if (slot_sig && (AZ_SIGNATURE_N_ARGS (slot_sig) == AZ_SIGNATURE_N_ARGS (closure_sig) + 1) &&
+				az_function_signature_is_assignable_to (closure_sig, az_signature_from_type (az_signature_elide_receiver (spec_type)), 1)) {
+				/* Member form: the slot takes the receiver plus the lambda's arguments.
+				 * Rewrite the closure's signature to the full member signature and mark
+				 * it to skip the receiver at invoke (this is already captured) */
+				unsigned int arg_types[32];
+				unsigned int n = AZ_SIGNATURE_N_ARGS (slot_sig);
+				if (n < 32) {
+					for (unsigned int i = 0; i < n; i++) arg_types[i] = AZ_SIGNATURE_ARG_TYPE (slot_sig, i);
+					cfunc->signature = az_function_signature_new (0, AZ_SIGNATURE_RET_TYPE (slot_sig), n, arg_types);
+					cfunc->flags |= AZO_COMPILED_FUNCTION_FLAG_SKIP_RECEIVER;
+					result = !az_set_property_by_id (&def, idx, val_impl, val_inst);
+				} else {
+					EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
+				}
+			} else {
+				EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
+			}
+		} else {
+			result = !az_set_property_by_id (&def, idx, val_impl, val_inst);
+		}
+	} else {
+		/* Not a closure - plain store */
+		result = !az_set_property_by_id (&def, idx, val_impl, val_inst);
+	}
+	if (!result) {
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_VALUE);
+	}
+	azo_stack_pop (&intr->stack, 3);
+	azo_stack_push_value (&intr->stack, (AZImplementation *) az_type_get_class (AZ_TYPE_BOOLEAN), &result);
 	return ip + 1;
 }
+
+/* Class, String -> Value */
 
 /* Class, String, Arguments -> Class, String, Arguments, Function | null */
 
@@ -2140,11 +2184,9 @@ azo_interpreter_interpret_tc (AZOInterpreter *intr, AZOInterpreterCtx *ictx, con
 {
 switch (*ip) {
 	case AZO_TC_EXCEPTION:
-		case AZO_TC_EXCEPTION_IF:
-		case AZO_TC_EXCEPTION_IF_NOT:
-			ip = interpret_EXCEPTION (intr, ictx, ip);
-			break;
-		case AZO_TC_THROW:
+		ip = interpret_EXCEPTION (intr, ictx, ip);
+		break;
+	case AZO_TC_THROW:
 			ip = interpret_THROW (intr, ictx, ip);
 			break;
 		case AZO_TC_EXCEPTION_IF_TYPE_IS_NOT:
@@ -2233,15 +2275,12 @@ switch (*ip) {
 			break;
 
 		/* Type tests */
-		case AZO_TC_TYPE_EQUALS:
 		case AZO_TC_TYPE_IS:
-		case AZO_TC_TYPE_IS_SUPER:
 		case AZO_TC_TYPE_IMPLEMENTS:
 			ip = interpret_TYPE (intr, ictx, ip);
 			break;
 		case AZO_TC_TYPE_EQUALS_IMMEDIATE:
 		case AZO_TC_TYPE_IS_IMMEDIATE:
-		case AZO_TC_TYPE_IS_SUPER_IMMEDIATE:
 		case AZO_TC_TYPE_IMPLEMENTS_IMMEDIATE:
 			ip = interpret_TYPE_IMMEDIATE (intr, ictx, ip);
 			break;
@@ -2256,9 +2295,6 @@ switch (*ip) {
 			break;
 		case JMP_32_IF:
 		case JMP_32_IF_NOT:
-		case JMP_32_IF_ZERO:
-		case JMP_32_IF_POSITIVE:
-		case JMP_32_IF_NEGATIVE:
 			ip = interpret_JMP_32_COND (intr, ictx, ip);
 			break;
 
@@ -2283,17 +2319,35 @@ switch (*ip) {
 		case AZO_TC_EQUAL_TYPED:
 			ip = interpret_EQUAL_TYPED (intr, ictx, ip);
 			break;
-		case EQUAL:
+		case AZO_TC_EQUAL:
 			ip = interpret_EQUAL (intr, ictx, ip);
 			break;
-		case IDENTICAL:
+		case AZO_TC_IDENTICAL:
 			ip = interpret_IDENTICAL (intr, ictx, ip);
 			break;
-		case AZO_TC_COMPARE_TYPED:
-			ip = interpret_COMPARE_TYPED (intr, ictx, ip);
+		case AZO_TC_COMPARE_LT_TYPED:
+			ip = interpret_COMPARE_LT_TYPED (intr, ictx, ip);
 			break;
-		case COMPARE:
-			ip = interpret_COMPARE (intr, ictx, ip);
+		case AZO_TC_COMPARE_LE_TYPED:
+			ip = interpret_COMPARE_LE_TYPED (intr, ictx, ip);
+			break;
+		case AZO_TC_COMPARE_GT_TYPED:
+			ip = interpret_COMPARE_GT_TYPED (intr, ictx, ip);
+			break;
+		case AZO_TC_COMPARE_GE_TYPED:
+			ip = interpret_COMPARE_GE_TYPED (intr, ictx, ip);
+			break;
+		case AZO_TC_COMPARE_LT:
+			ip = interpret_COMPARE_LT (intr, ictx, ip);
+			break;
+		case AZO_TC_COMPARE_LE:
+			ip = interpret_COMPARE_LE (intr, ictx, ip);
+			break;
+		case AZO_TC_COMPARE_GT:
+			ip = interpret_COMPARE_GT (intr, ictx, ip);
+			break;
+		case AZO_TC_COMPARE_GE:
+			ip = interpret_COMPARE_GE (intr, ictx, ip);
 			break;
 
 		case AZO_TC_LOGICAL_NOT:
@@ -2359,11 +2413,6 @@ switch (*ip) {
 			ip = interpret_SHIFT_RIGHT (intr, ictx, ip);
 			break;
 
-		case AZO_TC_MIN_TYPED:
-		case AZO_TC_MAX_TYPED:
-			ip = interpret_MIN_MAX_TYPED (intr, ictx, ip);
-			break;
-
 		case AZO_TC_GET_INTERFACE_IMMEDIATE:
 			ip = interpret_GET_INTERFACE_IMMEDIATE (intr, ictx, ip);
 			break;
@@ -2399,10 +2448,16 @@ switch (*ip) {
 		case WRITE_MAP_ELEMENT:
 			ip = interpret_WRITE_MAP_ELEMENT (intr, ictx, ip);
 			break;
-
-		case AZO_TC_GET_GLOBAL:
-			ip = interpret_GET_GLOBAL (intr, ictx, ip);
+		case NEW_SET:
+			ip = interpret_NEW_SET (intr, ictx, ip);
 			break;
+		case WRITE_SET_ELEMENT:
+			ip = interpret_WRITE_SET_ELEMENT (intr, ictx, ip);
+			break;
+		case SET_MEMBER_PROPERTY:
+			ip = interpret_SET_MEMBER_PROPERTY (intr, ictx, ip);
+			break;
+
 		case AZO_TC_GET_PROPERTY:
 			ip = interpret_GET_PROPERTY (intr, ictx, ip);
 			break;
@@ -2411,9 +2466,6 @@ switch (*ip) {
 			break;
 		case AZO_TC_SET_PROPERTY:
 			ip = interpret_SET_PROPERTY (intr, ictx, ip);
-			break;
-		case AZO_TC_GET_STATIC_PROPERTY:
-			ip = interpret_GET_STATIC_PROPERTY (intr, ictx, ip);
 			break;
 		case AZO_TC_GET_STATIC_FUNCTION:
 			ip = interpret_GET_STATIC_FUNCTION (intr, ictx, ip);

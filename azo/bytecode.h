@@ -15,8 +15,6 @@ extern "C" {
 
 #define AZO_TC_HAS_DEBUG 1
 
-#define MAX_TYPED AZO_TC_MAX_TYPED
-
 enum {
 	NOP = 0,
 
@@ -28,8 +26,6 @@ enum {
 	 * set the context exception state and unwind
 	 */
 	AZO_TC_THROW,
-	AZO_TC_EXCEPTION_IF,
-	AZO_TC_EXCEPTION_IF_NOT,
 	/*
 	 * AZO_TC_EXCEPTION_IF_TYPE_IS_NOT pos type
 	 * Throw INVALID_TYPE if element at pos is not type
@@ -139,12 +135,8 @@ enum {
 
 	/* Type tests */
 	/* TEST POS(U8) */
-	/* Test whether the element is exactly of certain type */
-	AZO_TC_TYPE_EQUALS,
 	/* Test whether the element is of certain type */
 	AZO_TC_TYPE_IS,
-	/* Test whether the element is supertype of certain type */
-	AZO_TC_TYPE_IS_SUPER,
 	/* Test whether the element implements certain type */
 	AZO_TC_TYPE_IMPLEMENTS,
 	/* TEST_IMMEDIATE POS(U8) TYPE(U32) */
@@ -152,8 +144,6 @@ enum {
 	AZO_TC_TYPE_EQUALS_IMMEDIATE,
 	/* Test whether the element is of certain type */
 	AZO_TC_TYPE_IS_IMMEDIATE,
-	/* Test whether the element is supertype of certain type */
-	AZO_TC_TYPE_IS_SUPER_IMMEDIATE,
 	/* Test whether the element implements certain type */
 	AZO_TC_TYPE_IMPLEMENTS_IMMEDIATE,
 	/**
@@ -180,10 +170,6 @@ enum {
 	JMP_32,
 	JMP_32_IF,
 	JMP_32_IF_NOT,
-	/* JMP depending on I32 value */
-	JMP_32_IF_ZERO,
-	JMP_32_IF_POSITIVE,
-	JMP_32_IF_NEGATIVE,
 
 	/* PROMOTE POS(U8) */
 	/* Promote given element in-place to type specified by stack(0) */
@@ -213,19 +199,27 @@ enum {
 	/* EQUAL */
 	/* Allowed types - all, full azo_compare_equal semantics (throws INVALID_TYPE on incomparable types) */
 	/* Replaces the compared elements with the boolean result */
-	EQUAL,
+	AZO_TC_EQUAL,
 	/* IDENTICAL */
 	/* Allowed types - all, full azo_compare_identical semantics (implementation + value identity) */
 	/* Replaces the compared elements with the boolean result */
-	IDENTICAL,
-	/* COMPARE TYPE(U8) */
-	/* Allowed types - integers and reals */
-	/* Result is negative if stack(1) < stack(0) */
-	AZO_TC_COMPARE_TYPED,
-	/* COMPARE */
-	/* Allowed types - integers and reals, type is determined from stack(0) */
-	/* Result is negative if stack(1) < stack(0) */
-	COMPARE,
+	AZO_TC_IDENTICAL,
+	/* COMPARE LT/LE/GT/GE TYPE(U8) */
+	/* Allowed types - integers and reals (int8...double), both elements have to be of the given type */
+	/* Direct primitive comparison, replaces the compared elements with the boolean result */
+	/* NaN is unordered - no ordering operation with a NaN operand is true */
+	AZO_TC_COMPARE_LT_TYPED,
+	AZO_TC_COMPARE_LE_TYPED,
+	AZO_TC_COMPARE_GT_TYPED,
+	AZO_TC_COMPARE_GE_TYPED,
+	/* COMPARE LT/LE/GT/GE */
+	/* Allowed types - integers and reals, full azo_compare_binary semantics */
+	/* (throws INVALID_TYPE on non-orderable operands; NaN is unordered) */
+	/* Replaces the compared elements with the boolean result */
+	AZO_TC_COMPARE_LT,
+	AZO_TC_COMPARE_LE,
+	AZO_TC_COMPARE_GT,
+	AZO_TC_COMPARE_GE,
 
 	/* Arithmetic and logic */
 
@@ -262,11 +256,6 @@ enum {
 	/* Allowed types integers; shift count is read as int32 */
 	AZO_TC_SHIFT_LEFT,
 	AZO_TC_SHIFT_RIGHT,
-
-	/* MIN TYPE(U8) */
-	/* Allowed types integers and reals */
-	AZO_TC_MIN_TYPED,
-	AZO_TC_MAX_TYPED,
 
 	/* Interface */
 	/* GET_INTERFACE_IMMEDIATE TYPE(U32) */
@@ -341,8 +330,14 @@ enum {
 	/* Map, key, value - the last two are popped from stack */
 	WRITE_MAP_ELEMENT,
 
+	/* SET_MEMBER_PROPERTY */
+	/* Instance, key, value - the value is a this-captured lambda whose signature
+	 * is checked against the property signature; if the property is a member
+	 * function (leading receiver argument) and the lambda matches the argument
+	 * tail, the lambda's signature is rewritten and a skip-receiver flag set */
+	SET_MEMBER_PROPERTY,
+
 	/* Key */
-	AZO_TC_GET_GLOBAL,
 	/* Instance, key -> value|null */
 	AZO_TC_GET_PROPERTY,
 	/**
@@ -364,17 +359,6 @@ enum {
 	 * fixme: not implemented as of now: Throws INVALID_PROPERTY if there is no property with such name
 	 */
 	AZO_TC_SET_PROPERTY,
-	/**
-	 * @brief Get static attribute by name
-	 * 
-	 * GET_STATIC_PROPERTY
-	 * [class, name]
-	 * [value | null]
-	 * 
-	 * Throws INVALID_TYPE if class is not a class
-	 * Throws INVALID_TYPE if name is not a string
-	 */
-	AZO_TC_GET_STATIC_PROPERTY,
 	/**
 	 * @brief Get static function by name and argument types
 	 * 
@@ -442,6 +426,14 @@ enum {
 	 * [idx] -> [value]; throws OUT_OF_BOUNDS if idx is not below the extra count
 	 */
 	AZO_TC_VA_ELEMENT,
+	/* Sets */
+	/* NEW_SET */
+	/* Create new set (any/any, default hash/equal) */
+	/* Size hint is the topmost element of stack, replaced by set on completion */
+	NEW_SET,
+	/* WRITE_SET_ELEMENT */
+	/* Set, value - the value is popped from stack */
+	WRITE_SET_ELEMENT,
 	AZO_TC_END
 };
 

@@ -6,21 +6,18 @@
 * Copyright (C) Lauris Kaplinski 2016-2018
 */
 
-#include <math.h>
 #include <string.h>
 
 #include <az/az.h>
 #include <az/boxed-value.h>
 #include <az/class.h>
+#include <az/primitives.h>
 #include <az/value.h>
 
 #include <azo/bytecode.h>
 
 #include <azo/compare.h>
 #include <azo/compiler/helpers.h>
-
-static const uint32_t false_value = 0;
-static const uint32_t true_value = 1;
 
 /* Value families for comparison */
 enum {
@@ -84,153 +81,6 @@ compare_unbox (const AZImplementation *impl, const AZValue *val, AZValue *tmp, c
 	return impl;
 }
 
-/* Arithmetic value classes */
-enum {
-	ARITH_SIGNED_INT,
-	ARITH_UNSIGNED_INT,
-	ARITH_REAL,
-	ARITH_COMPLEX
-};
-
-static unsigned int
-arith_class (unsigned int type)
-{
-	if (AZ_TYPE_IS_UNSIGNED (type)) return ARITH_UNSIGNED_INT;
-	if (AZ_TYPE_IS_INTEGRAL (type)) return ARITH_SIGNED_INT;
-	if ((type == AZ_TYPE_COMPLEX_FLOAT) || (type == AZ_TYPE_COMPLEX_DOUBLE)) return ARITH_COMPLEX;
-	return ARITH_REAL;
-}
-
-static int64_t
-get_signed (const AZValue *val, unsigned int type)
-{
-	switch (type) {
-	case AZ_TYPE_INT8: return val->int8_v;
-	case AZ_TYPE_INT16: return val->int16_v;
-	case AZ_TYPE_INT32: return val->int32_v;
-	default: return val->int64_v;
-	}
-}
-
-static uint64_t
-get_unsigned (const AZValue *val, unsigned int type)
-{
-	switch (type) {
-	case AZ_TYPE_UINT8: return val->uint8_v;
-	case AZ_TYPE_UINT16: return val->uint16_v;
-	case AZ_TYPE_UINT32: return val->uint32_v;
-	default: return val->uint64_v;
-	}
-}
-
-static double
-get_real (const AZValue *val, unsigned int type)
-{
-	return (type == AZ_TYPE_FLOAT) ? val->float_v : val->double_v;
-}
-
-static void
-get_complex (const AZValue *val, unsigned int type, double *r, double *i)
-{
-	if (type == AZ_TYPE_COMPLEX_FLOAT) {
-		*r = val->cfloat_v.r;
-		*i = val->cfloat_v.i;
-	} else {
-		*r = val->cdouble_v.r;
-		*i = val->cdouble_v.i;
-	}
-}
-
-/* Double equality: NaN == NaN is true for now, -0.0 == +0.0 */
-
-static unsigned int
-dbl_eq (double lhs, double rhs)
-{
-	return (lhs == rhs) || (isnan (lhs) && isnan (rhs));
-}
-
-/* Exact integer/double equality (no precision loss for big integers) */
-
-static unsigned int
-eq_i64_dbl (int64_t i, double d)
-{
-	if (isnan (d) || (d != floor (d))) return 0;
-	if ((d < -9223372036854775808.0) || (d >= 9223372036854775808.0)) return 0;
-	return i == (int64_t) d;
-}
-
-static unsigned int
-eq_u64_dbl (uint64_t u, double d)
-{
-	if (isnan (d) || (d != floor (d))) return 0;
-	if ((d < 0.0) || (d >= 18446744073709551616.0)) return 0;
-	return u == (uint64_t) d;
-}
-
-/* Exact equality of a complex (re, im) and a real value */
-
-static unsigned int
-eq_complex_real (double re, double im, unsigned int rclass, const AZValue *rval, unsigned int rtype)
-{
-	if (im != 0.0) return 0;
-	switch (rclass) {
-	case ARITH_SIGNED_INT: return eq_i64_dbl (get_signed (rval, rtype), re);
-	case ARITH_UNSIGNED_INT: return eq_u64_dbl (get_unsigned (rval, rtype), re);
-	default: return dbl_eq (re, get_real (rval, rtype));
-	}
-}
-
-/* Exact mathematical value equality across the arithmetic family */
-
-static unsigned int
-arith_equal (unsigned int ltype, const AZValue *lval, unsigned int rtype, const AZValue *rval)
-{
-	unsigned int lclass = arith_class (ltype);
-	unsigned int rclass = arith_class (rtype);
-	if ((lclass == ARITH_COMPLEX) || (rclass == ARITH_COMPLEX)) {
-		if ((lclass == ARITH_COMPLEX) && (rclass == ARITH_COMPLEX)) {
-			double lr, li, rr, ri;
-			get_complex (lval, ltype, &lr, &li);
-			get_complex (rval, rtype, &rr, &ri);
-			return dbl_eq (lr, rr) && dbl_eq (li, ri);
-		} else if (lclass == ARITH_COMPLEX) {
-			double lr, li;
-			get_complex (lval, ltype, &lr, &li);
-			return eq_complex_real (lr, li, rclass, rval, rtype);
-		} else {
-			double rr, ri;
-			get_complex (rval, rtype, &rr, &ri);
-			return eq_complex_real (rr, ri, lclass, lval, ltype);
-		}
-	}
-	switch (lclass) {
-	case ARITH_SIGNED_INT: {
-		int64_t i = get_signed (lval, ltype);
-		if (rclass == ARITH_SIGNED_INT) return i == get_signed (rval, rtype);
-		if (rclass == ARITH_UNSIGNED_INT) {
-			int64_t r = (int64_t) get_unsigned (rval, rtype);
-			return (i >= 0) && ((uint64_t) i == (uint64_t) r);
-		}
-		return eq_i64_dbl (i, get_real (rval, rtype));
-	}
-	case ARITH_UNSIGNED_INT: {
-		uint64_t u = get_unsigned (lval, ltype);
-		if (rclass == ARITH_SIGNED_INT) {
-			int64_t r = get_signed (rval, rtype);
-			return (r >= 0) && (u == (uint64_t) r);
-		}
-		if (rclass == ARITH_UNSIGNED_INT) return u == get_unsigned (rval, rtype);
-		return eq_u64_dbl (u, get_real (rval, rtype));
-	}
-	default: {
-		double d = get_real (lval, ltype);
-		if (rclass == ARITH_SIGNED_INT) return eq_i64_dbl (get_signed (rval, rtype), d);
-		if (rclass == ARITH_UNSIGNED_INT) return eq_u64_dbl (get_unsigned (rval, rtype), d);
-		return dbl_eq (d, get_real (rval, rtype));
-	}
-	}
-}
-
 /* The sizes of arithmetic types for bitwise identity comparison */
 
 static unsigned int
@@ -285,7 +135,9 @@ azo_compare_equal (const AZImplementation *lhs_impl, const AZValue *lhs, const A
 		result->boolean_v = (lval->pointer_v == rval->pointer_v);
 		return AZO_COMPARE_OK;
 	case AZO_FAMILY_ARITHMETIC:
-		result->boolean_v = arith_equal (AZ_IMPL_TYPE (lhs_impl), lval, AZ_IMPL_TYPE (rhs_impl), rval);
+		/* Delegate the actual value comparison to az (exact cross-type value
+		 * equality; AZ_PRIM_EQ_NAN_EQUAL keeps the azo rule that NaN == NaN) */
+		result->boolean_v = az_primitive_is_equal (AZ_IMPL_TYPE (lhs_impl), lval, AZ_IMPL_TYPE (rhs_impl), rval, AZ_PRIM_EQ_NAN_EQUAL);
 		return AZO_COMPARE_OK;
 	case AZO_FAMILY_BLOCK:
 		result->boolean_v = (lval->block == rval->block);
@@ -351,6 +203,72 @@ azo_compare_identical (const AZImplementation *lhs_impl, const AZValue *lhs, con
 	}
 }
 
+/* Ordering result of two arithmetic values via az_instance_compare (NaN is
+ * AZ_NON_COMPARABLE). The comparison itself is shared between the binary and
+ * the typed frontends. */
+
+static int
+compare_order (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs)
+{
+	/* az_instance_compare expects instance pointers: primitives live inside
+	 * the AZValue, so the value itself is the instance */
+	return az_instance_compare (lhs_impl, lhs, rhs_impl, rhs);
+}
+
+/* Whether an ordering operation is satisfied by an az_instance_compare result
+ * (AZ_NON_COMPARABLE - NaN - is unordered: no ordering operation is satisfied) */
+
+static unsigned int
+order_satisfies (unsigned int operation, int order)
+{
+	if (order == AZ_NON_COMPARABLE) return 0;
+	switch (operation) {
+	case AZO_TERM_COMPARISON_LT:
+		return order == AZ_PRIM_LESS_THAN;
+	case AZO_TERM_COMPARISON_LE:
+		return (order == AZ_PRIM_LESS_THAN) || (order == AZ_PRIM_EQUAL);
+	case AZO_TERM_COMPARISON_GT:
+		return order == AZ_PRIM_GREATER_THAN;
+	case AZO_TERM_COMPARISON_GE:
+		return (order == AZ_PRIM_GREATER_THAN) || (order == AZ_PRIM_EQUAL);
+	default:
+		return 0;
+	}
+}
+
+unsigned int
+azo_compare_binary (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs, unsigned int operation, AZValue *result)
+{
+	unsigned int lnull, rnull, ltype, rtype;
+	AZValue ltmp, rtmp;
+	const AZValue *lval = lhs, *rval = rhs;
+	result->boolean_v = 0;
+	/* Unbox storage containers (boxed value/interface) for transparent comparison */
+	if (lhs_impl && lhs) lhs_impl = compare_unbox (lhs_impl, lhs, &ltmp, &lval);
+	if (rhs_impl && rhs) rhs_impl = compare_unbox (rhs_impl, rhs, &rtmp, &rval);
+	lnull = value_is_null (lhs_impl, lval);
+	rnull = value_is_null (rhs_impl, rval);
+	if (lnull || rnull) return AZO_COMPARE_INVALID_TYPE;
+	/* Only the real-valued arithmetic types (int8 through double) are orderable */
+	ltype = AZ_IMPL_TYPE (lhs_impl);
+	rtype = AZ_IMPL_TYPE (rhs_impl);
+	if ((AZ_TYPE_INDEX (ltype) < AZ_TYPE_IDX_INT8) || (AZ_TYPE_INDEX (ltype) > AZ_TYPE_IDX_DOUBLE)) return AZO_COMPARE_INVALID_TYPE;
+	if ((AZ_TYPE_INDEX (rtype) < AZ_TYPE_IDX_INT8) || (AZ_TYPE_INDEX (rtype) > AZ_TYPE_IDX_DOUBLE)) return AZO_COMPARE_INVALID_TYPE;
+	result->boolean_v = order_satisfies (operation, compare_order (lhs_impl, lval, rhs_impl, rval));
+	return AZO_COMPARE_OK;
+}
+
+unsigned int
+azo_compare_typed (unsigned int type, const AZValue *lhs, const AZValue *rhs, unsigned int operation, AZValue *result)
+{
+	result->boolean_v = 0;
+	if ((AZ_TYPE_INDEX (type) < AZ_TYPE_IDX_INT8) || (AZ_TYPE_INDEX (type) > AZ_TYPE_IDX_DOUBLE)) return AZO_COMPARE_INVALID_TYPE;
+	/* Direct primitive comparison - NaN is unordered (AZ_NON_COMPARABLE) and
+	 * satisfies no ordering operation */
+	result->boolean_v = order_satisfies (operation, az_primitive_compare (type, lhs, type, rhs));
+	return AZO_COMPARE_OK;
+}
+
 
 /* Equality comparison (== and !=)
  * Statically known same primitive type: typed fast path (EQUAL_TYPED)
@@ -368,7 +286,7 @@ azo_compiler_compile_comparison_eq (AZOCompiler *comp, AZOCompilerContext *ctx, 
 		azo_code_write_EQUAL_TYPED (code, lhs->type, expr);
 		ctx->n_stack -= 1;
 	} else {
-		azo_code_write_ic (code, EQUAL, expr);
+		azo_code_write_ic (code, AZO_TC_EQUAL, expr);
 		ctx->n_stack -= 1;
 	}
 	if (comp_type == AZO_TERM_COMPARISON_NE) {
@@ -387,7 +305,7 @@ azo_compiler_compile_comparison_identical (AZOCompiler *comp, AZOCompilerContext
 	AZOCode *code = &ctx->frame->code;
 	if (!azo_compiler_compile_expression (comp, ctx, lhs, src)) return 0;
 	if (!azo_compiler_compile_expression (comp, ctx, rhs, src)) return 0;
-	azo_code_write_ic (code, IDENTICAL, expr);
+	azo_code_write_ic (code, AZO_TC_IDENTICAL, expr);
 	ctx->n_stack -= 1;
 	if (comp_type == AZO_TERM_COMPARISON_NOT_IDENTICAL) {
 		azo_code_write_ic (code, AZO_TC_LOGICAL_NOT, expr);
@@ -395,243 +313,47 @@ azo_compiler_compile_comparison_identical (AZOCompiler *comp, AZOCompilerContext
 	return 1;
 }
 
+/* Ordering comparison (< <= > >=)
+ * Statically known same arithmetic primitive type: typed fast path
+ * (COMPARE_*_TYPED - direct primitive comparison)
+ * Everything else: the universal azo_compare_binary frontend (COMPARE_*)
+ * which compares across types exactly and throws INVALID_TYPE on
+ * non-orderable operands */
+
 static unsigned int
-azo_compiler_compile_comparison_lg_any_any (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *lhs, const AZONode *rhs, const AZONode *expr, AZOSource *src, unsigned int reg)
+azo_compiler_compile_comparison_lg (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *lhs, const AZONode *rhs, const AZONode *expr, AZOSource *src, unsigned int reg)
 {
-	unsigned int lhs_type_lt_i8, lhs_type_gt_double, rhs_type_lt_i8, rhs_type_gt_double;
-	unsigned int types_equal_1, types_equal_2, lhs_type_gt_rhs_type;
-	unsigned int is_true, is_false;
-	unsigned int finished_1, finished_2;
 	AZOCode *code = &ctx->frame->code;
-	/* Stack: LHS RHS */
 	if (!azo_compiler_compile_expression (comp, ctx, lhs, src)) return 0;
 	if (!azo_compiler_compile_expression (comp, ctx, rhs, src)) return 0;
-
-	//if (comp->debug) {
-	//	azo_compiler_write_DEBUG_STRING (comp, "azo_compiler_compile_comparison_lg_any_any start");
-	//	azo_compiler_write_DEBUG_STACK (comp);
-	//}
-	/* Test LHS is in range */
-	azo_code_compile_type_is_in_range (ctx, code, 1, AZ_TYPE_INT8, AZ_TYPE_DOUBLE, expr, &lhs_type_lt_i8, &lhs_type_gt_double);
-	/* Test RHS is in range */
-	azo_code_compile_type_is_in_range (ctx, code, 0, AZ_TYPE_INT8, AZ_TYPE_DOUBLE, expr, &rhs_type_lt_i8, &rhs_type_gt_double);
-	/*
-	if LHS.type == RHS.type goto types_equal
-	*/
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_EQUAL_TYPED (code, AZ_TYPE_UINT32, expr);
-	ctx->n_stack -= 1;
-	types_equal_1 = azo_code_write_JMP32 (code, JMP_32_IF, 0, expr);
-	ctx->n_stack -= 1;
-	/*
-	if LHS.type > RHS.type goto lhs_gt_rhs
-	// LHS < RHS
-	// Promote LHS->RHS
-	PROMOTE LHS RHS.type
-	goto types_equal
-	*/
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_COMPARE_TYPED (code, AZ_TYPE_UINT32, expr);
-	ctx->n_stack -= 1;
-	lhs_type_gt_rhs_type = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, expr);
-	ctx->n_stack -= 1;
-	azo_code_write_TYPE_OF (code, 0, expr);
-	ctx->n_stack += 1;
-	azo_code_write_PROMOTE (code, 2, expr);
-	ctx->n_stack -= 1;
-	types_equal_2 = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-	/*
-	lhs_gt_rhs:
-	// LHS > RHS
-	PROMOTE RHS LHS
-	*/
-
-	azo_code_update_JMP32 (code, lhs_type_gt_rhs_type);
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_PROMOTE (code, 1, expr);
-	ctx->n_stack -= 1;
-
-	/*
-	types_equal:
-	COMPARE RHS.type LHS RHS
-	goto finished
-	*/
-	azo_code_update_JMP32 (code, types_equal_1);
-	azo_code_update_JMP32 (code, types_equal_2);
-
-#if 0
-	if (comp->debug) {
-		azo_compiler_write_DEBUG_STRING (comp, "azo_compiler_compile_comparison_lg_any_any pre-compare", NULL);
-		azo_compiler_write_DEBUG_STACK (comp);
+	/* Use the TYPED opcode when both operands are already the same orderable
+	 * primitive type (int8..double) */
+	unsigned int typed = 0;
+	if ((lhs->type == rhs->type) && (AZ_TYPE_INDEX (lhs->type) >= AZ_TYPE_IDX_INT8) && (AZ_TYPE_INDEX (lhs->type) <= AZ_TYPE_IDX_DOUBLE)) {
+		typed = 1;
 	}
-#endif
-
-	azo_code_write_ic (code, COMPARE, expr);
-	ctx->n_stack -= 1;
-
-#if 0
-	if (comp->debug) {
-		azo_compiler_write_DEBUG_STRING (comp, "azo_compiler_compile_comparison_lg_any_any post-compare", NULL);
-		azo_compiler_write_DEBUG_STACK (comp);
-	}
-#endif
 	switch (expr->term.subtype) {
 	case AZO_TERM_COMPARISON_LT:
-		is_true = azo_code_write_JMP32 (code, JMP_32_IF_NEGATIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_false = azo_code_write_JMP32 (code, JMP_32, 0, expr);
+		if (typed) azo_code_write_COMPARE_TYPED (code, AZO_TC_COMPARE_LT_TYPED, lhs->type, expr);
+		else azo_code_write_ic (code, AZO_TC_COMPARE_LT, expr);
 		break;
 	case AZO_TERM_COMPARISON_LE:
-		is_false = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_true = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-		break;
-	case AZO_TERM_COMPARISON_GE:
-		is_false = azo_code_write_JMP32 (code, JMP_32_IF_NEGATIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_true = azo_code_write_JMP32 (code, JMP_32, 0, expr);
+		if (typed) azo_code_write_COMPARE_TYPED (code, AZO_TC_COMPARE_LE_TYPED, lhs->type, expr);
+		else azo_code_write_ic (code, AZO_TC_COMPARE_LE, expr);
 		break;
 	case AZO_TERM_COMPARISON_GT:
-		is_true = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_false = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-		break;
-	default:
-		fprintf (stderr, "azo_compiler_compile_comparison_lg_any_any: Invalid subtype %u\n", expr->term.subtype);
-		return 0;
-	}
-
-	/* True */
-	azo_code_update_JMP32 (code, is_true);
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_BOOLEAN, (const AZValue *) &true_value, expr);
-	ctx->n_stack += 1;
-	finished_1 = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-	/* False (the true branch is skipped at runtime - revert its tracked growth) */
-	azo_code_update_JMP32 (code, is_false);
-	ctx->n_stack -= 1;
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_BOOLEAN, (const AZValue *) &false_value, expr);
-	ctx->n_stack += 1;
-	finished_2 = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-
-	/* Invalid_type */
-	azo_code_update_JMP32 (code, lhs_type_lt_i8);
-	azo_code_update_JMP32 (code, lhs_type_gt_double);
-	azo_code_update_JMP32 (code, rhs_type_lt_i8);
-	azo_code_update_JMP32 (code, rhs_type_gt_double);
-	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_INVALID_TYPE, expr);
-
-
-	/* finished */
-	azo_code_update_JMP32 (code, finished_1);
-	azo_code_update_JMP32 (code, finished_2);
-	return 1;
-}
-
-static unsigned int
-compile_comparison_any_const_lg (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *lhs, const AZONode *rhs, const AZONode *expr, AZOSource *src, unsigned int reg)
-{
-	unsigned int lhs_type_lt_i8, lhs_type_gt_double;
-	unsigned int types_equal_1, types_equal_2, lhs_type_gt_rhs_type;
-	unsigned int is_true, is_false;
-	unsigned int finished_1, finished_2;
-	AZOCode *code = &ctx->frame->code;
-	/* Stack: LHS RHS */
-	if (!azo_compiler_compile_expression (comp, ctx, lhs, src)) return 0;
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_PACKED_VALUE_TYPE(&rhs->value), &rhs->value.v, expr);
-	ctx->n_stack += 1;
-	/* Test LHS is in range */
-	azo_code_compile_type_is_in_range (ctx, code, 1, AZ_TYPE_INT8, AZ_TYPE_DOUBLE, expr, &lhs_type_lt_i8, &lhs_type_gt_double);
-	/* if LHS.type == RHS.type goto types_equal */
-	azo_code_write_TYPE_OF (code, 1,expr);
-	ctx->n_stack += 1;
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_EQUAL_TYPED (code, AZ_TYPE_UINT32, expr);
-	ctx->n_stack -= 1;
-	types_equal_1 = azo_code_write_JMP32 (code, JMP_32_IF, 0, expr);
-	ctx->n_stack -= 1;
-	/* if LHS.type > RHS.type goto lhs_gt_rhs */
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_COMPARE_TYPED (code, AZ_TYPE_UINT32, expr);
-	ctx->n_stack -= 1;
-	lhs_type_gt_rhs_type = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, expr);
-	ctx->n_stack -= 1;
-	/* Promote LHS */
-	azo_code_write_TYPE_OF (code, 0, expr);
-	ctx->n_stack += 1;
-	azo_code_write_PROMOTE (code, 2, expr);
-	ctx->n_stack -= 1;
-	types_equal_2 = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-	/* Promote RHS */
-	azo_code_update_JMP32 (code, lhs_type_gt_rhs_type);
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_PROMOTE (code, 1, expr);
-	ctx->n_stack -= 1;
-	/* Compare */
-	azo_code_update_JMP32 (code, types_equal_1);
-	azo_code_update_JMP32 (code, types_equal_2);
-	azo_code_write_ic (code, COMPARE, expr);
-	ctx->n_stack -= 1;
-
-	switch (expr->term.subtype) {
-	case AZO_TERM_COMPARISON_LT:
-		is_true = azo_code_write_JMP32 (code, JMP_32_IF_NEGATIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_false = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-		break;
-	case AZO_TERM_COMPARISON_LE:
-		is_false = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_true = azo_code_write_JMP32 (code, JMP_32, 0, expr);
+		if (typed) azo_code_write_COMPARE_TYPED (code, AZO_TC_COMPARE_GT_TYPED, lhs->type, expr);
+		else azo_code_write_ic (code, AZO_TC_COMPARE_GT, expr);
 		break;
 	case AZO_TERM_COMPARISON_GE:
-		is_false = azo_code_write_JMP32 (code, JMP_32_IF_NEGATIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_true = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-		break;
-	case AZO_TERM_COMPARISON_GT:
-		is_true = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, expr);
-		ctx->n_stack -= 1;
-		is_false = azo_code_write_JMP32 (code, JMP_32, 0, expr);
+		if (typed) azo_code_write_COMPARE_TYPED (code, AZO_TC_COMPARE_GE_TYPED, lhs->type, expr);
+		else azo_code_write_ic (code, AZO_TC_COMPARE_GE, expr);
 		break;
 	default:
-		fprintf (stderr, "compile_comparison_any_const_lg: Invalid subtype %u\n", expr->term.subtype);
+		fprintf (stderr, "azo_compiler_compile_comparison_lg: Invalid subtype %u\n", expr->term.subtype);
 		return 0;
-		break;
 	}
-
-	/* True */
-	azo_code_update_JMP32 (code, is_true);
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_BOOLEAN, (const AZValue *) &true_value, expr);
-	ctx->n_stack += 1;
-	finished_1 = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-	/* False (the true branch is skipped at runtime - revert its tracked growth) */
-	azo_code_update_JMP32 (code, is_false);
 	ctx->n_stack -= 1;
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_BOOLEAN, (const AZValue *) &false_value, expr);
-	ctx->n_stack += 1;
-	finished_2 = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-
-	/* Invalid_type */
-	azo_code_update_JMP32 (code, lhs_type_lt_i8);
-	azo_code_update_JMP32 (code, lhs_type_gt_double);
-	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_INVALID_TYPE, expr);
-
-
-	/* finished */
-	azo_code_update_JMP32 (code, finished_1);
-	azo_code_update_JMP32 (code, finished_2);
 	return 1;
 }
 
@@ -643,14 +365,7 @@ azo_compiler_compile_comparison (AZOCompiler *comp, AZOCompilerContext *ctx, con
 	} else if ((expr->term.subtype == AZO_TERM_COMPARISON_IDENTICAL) || (expr->term.subtype == AZO_TERM_COMPARISON_NOT_IDENTICAL)) {
 		return azo_compiler_compile_comparison_identical (comp, ctx, lhs, rhs, expr, expr->term.subtype, src, reg);
 	} else {
-#if 0
-		if ((lhs->term.type != EXPRESSION_CONSTANT) && (rhs->term.type == EXPRESSION_CONSTANT)) {
-			if (!compile_comparison_any_const_lg (comp, ctx, lhs, rhs, expr, src, reg)) return 0;
-			write_PUSH_FROM (comp, reg);
-			return 1;
-		}
-#endif
-		return azo_compiler_compile_comparison_lg_any_any (comp, ctx, lhs, rhs, expr, src, reg);
+		return azo_compiler_compile_comparison_lg (comp, ctx, lhs, rhs, expr, src, reg);
 	}
 }
 

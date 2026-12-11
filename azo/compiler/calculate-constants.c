@@ -23,6 +23,7 @@
 #include <az/classes/value-array.h>
 
 #include <azo/calculate.h>
+#include <azo/compare.h>
 #include <azo/compiler/compiler.h>
 #include <azo/compiler/optimizer.h>
 #include <azo/keyword.h>
@@ -246,6 +247,43 @@ azo_compiler_calculate_constant_binary (AZOOptimizer *opt, AZOOptimizerCtx *ctx,
 		unsigned int rhs_type = AZ_IMPL_TYPE(rhs->value.impl);
 		return calculate_arithmetic (opt, ctx, node, lhs_type, &lhs->value.v, rhs_type, &rhs->value.v, opt->comp->src);
 	}
+	return 0;
+}
+
+int
+azo_compiler_calculate_constant_comparison (AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node)
+{
+	AZONode *lhs = node->children;
+	AZONode *rhs = lhs->next;
+	AZValue result;
+	unsigned int code;
+	assert((lhs->term.type == AZO_TERM_CONSTANT) && (rhs->term.type == AZO_TERM_CONSTANT));
+	switch (node->term.subtype) {
+	case AZO_TERM_COMPARISON_E:
+	case AZO_TERM_COMPARISON_NE:
+		code = azo_compare_equal (lhs->value.impl, &lhs->value.v, rhs->value.impl, &rhs->value.v, &result);
+		/* An incomparable pair would throw at runtime - leave it unfolded */
+		if (code != AZO_COMPARE_OK) return 0;
+		if (node->term.subtype == AZO_TERM_COMPARISON_NE) result.boolean_v = !result.boolean_v;
+		break;
+	case AZO_TERM_COMPARISON_IDENTICAL:
+	case AZO_TERM_COMPARISON_NOT_IDENTICAL:
+		code = azo_compare_identical (lhs->value.impl, &lhs->value.v, rhs->value.impl, &rhs->value.v, &result);
+		if (code == AZO_COMPARE_INVALID_TYPE) return 0;
+		if (node->term.subtype == AZO_TERM_COMPARISON_NOT_IDENTICAL) result.boolean_v = !result.boolean_v;
+		break;
+	case AZO_TERM_COMPARISON_LT:
+	case AZO_TERM_COMPARISON_LE:
+	case AZO_TERM_COMPARISON_GT:
+	case AZO_TERM_COMPARISON_GE:
+		code = azo_compare_binary (lhs->value.impl, &lhs->value.v, rhs->value.impl, &rhs->value.v, node->term.subtype, &result);
+		if (code != AZO_COMPARE_OK) return 0;
+		break;
+	default:
+		return 0;
+	}
+	node_replace_with_constant (node, AZ_TYPE_BOOLEAN, &result);
+	opt->n_const_subst += 1;
 	return 0;
 }
 

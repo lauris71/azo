@@ -1034,8 +1034,16 @@ azo_parser_parse_parenthesized_expression (AZOParser *parser, AZOToken *token, u
 	/* Remember whether the content starts with a primitive type name (cast check) */
 	inner_keyword = azo_token_get_keyword (token, parser->src);
 	/* The first item is parsed as an expression - whether it is a parenthesized
-	 * expression or a lambda argument is decided by the following token */
-	result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+	 * expression or a lambda argument is decided by the following token.
+	 * A typed argument (string[] coll, az.list<string> coll) is a type expression,
+	 * which the general expression parser cannot handle ('[' and '<' would be
+	 * consumed as subscript/comparison), so parse it as a type when the shape
+	 * matches a type followed by a bareword argument name */
+	if (lookahead_type_then_name (parser, token)) {
+		result = parse_type_expression (parser, token);
+	} else {
+		result = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_COMMA);
+	}
 	if (result) return result;
 	/* A variadic argument - the ellipsis follows the element type (Type... NAME) */
 	unsigned int first_is_vararg = 0;

@@ -38,6 +38,14 @@ struct _AZOCompiledFunction {
 	AZODataBlock static_data;
 	/* Code */
 	AZOProgram *prog;
+	/* The signature includes a leading receiver argument that is dropped at
+	 * invoke (a this-captured lambda stored in a member slot with a full
+	 * member signature) */
+	unsigned int flags;
+};
+
+enum {
+	AZO_COMPILED_FUNCTION_FLAG_SKIP_RECEIVER = (1 << 0)
 };
 
 struct _AZOCompiledFunctionClass {

@@ -16,9 +16,9 @@ azo_code_compile_type_is_in_range (AZOCompilerContext *ctx, AZOCode *code, unsig
 		ctx->n_stack += 1;
 		azo_code_write_PUSH_IMMEDIATE(code, AZ_TYPE_UINT32, (const AZValue *) &min_type, node);
 		ctx->n_stack += 1;
-		azo_code_write_COMPARE_TYPED(code, AZ_TYPE_UINT32, node);
+		azo_code_write_COMPARE_TYPED(code, AZO_TC_COMPARE_LT_TYPED, AZ_TYPE_UINT32, node);
 		ctx->n_stack -= 1;
-		*jmp_lt = azo_code_write_JMP32 (code, JMP_32_IF_NEGATIVE, 0, node);
+		*jmp_lt = azo_code_write_JMP32 (code, JMP_32_IF, 0, node);
 		ctx->n_stack -= 1;
 	}
 	if (jmp_gt) {
@@ -26,9 +26,9 @@ azo_code_compile_type_is_in_range (AZOCompilerContext *ctx, AZOCode *code, unsig
 		ctx->n_stack += 1;
 		azo_code_write_PUSH_IMMEDIATE(code, AZ_TYPE_UINT32, (const AZValue *) &max_type, node);
 		ctx->n_stack += 1;
-		azo_code_write_COMPARE_TYPED(code, AZ_TYPE_UINT32, node);
+		azo_code_write_COMPARE_TYPED(code, AZO_TC_COMPARE_GT_TYPED, AZ_TYPE_UINT32, node);
 		ctx->n_stack -= 1;
-		*jmp_gt = azo_code_write_JMP32 (code, JMP_32_IF_POSITIVE, 0, node);
+		*jmp_gt = azo_code_write_JMP32 (code, JMP_32_IF, 0, node);
 		ctx->n_stack -= 1;
 	}
 }

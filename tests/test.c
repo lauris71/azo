@@ -56,6 +56,8 @@ main(int argc, const char *argv[])
             RUN_TEST(test_calculate_binary);
         } else if (!strcmp(argv[i], "stack")) {
             RUN_TEST(test_stack);
+        } else if (!strcmp(argv[i], "collections")) {
+            RUN_TEST(test_collections);
         } else {
             fprintf(stderr, "Unknown test: %s\n", argv[i]);
         }
@@ -586,5 +588,24 @@ test_comparison(void)
     TEST_ASSERT_EQUAL_INT(0, run_program("int32 a = 5;\nint32 b = 3;\nint32 r = a < b;\nreturn r;\n"));
     TEST_ASSERT_EQUAL_INT(1, run_program("int32 a = 5;\nint32 b = 5;\nint32 r = a >= b;\nreturn r;\n"));
     TEST_ASSERT_EQUAL_INT(0, run_program("int32 a = 5;\nint32 b = 6;\nint32 r = a >= b;\nreturn r;\n"));
+    /* IEEE NaN semantics: NaN is unordered - every ordering comparison is false */
+    TEST_ASSERT_EQUAL_INT(0, run_program("double n = 0.0/0.0;\nint32 r = n < 1.0;\nreturn r;\n"));
+    TEST_ASSERT_EQUAL_INT(0, run_program("double n = 0.0/0.0;\nint32 r = n > 1.0;\nreturn r;\n"));
+    TEST_ASSERT_EQUAL_INT(0, run_program("double n = 0.0/0.0;\nint32 r = n <= 1.0;\nreturn r;\n"));
+    TEST_ASSERT_EQUAL_INT(0, run_program("double n = 0.0/0.0;\nint32 r = n >= 1.0;\nreturn r;\n"));
+    /* NaN compares unordered also via the generic (any) comparison path */
+    TEST_ASSERT_EQUAL_INT(0, run_program("any n = 0.0/0.0;\nany one = 1.0;\nint32 r = n < one;\nreturn r;\n"));
+    TEST_ASSERT_EQUAL_INT(0, run_program("any n = 0.0/0.0;\nany one = 1.0;\nint32 r = n >= one;\nreturn r;\n"));
+    /* Ordering non-orderable operands (any holding a string) throws INVALID_TYPE */
+    {
+        az_init();
+        AZOContext *ctx = azo_context_new();
+        azo_context_define_basic_types(ctx);
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program_noargs(ctx, "any s = \"foo\";\nany one = 1.0;\nany r = s < one;\nreturn 0;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_INVALID_TYPE, ctx->az_ctx.exc.type);
+        azo_context_delete(ctx);
+    }
 }
 

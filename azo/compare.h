@@ -84,6 +84,49 @@ unsigned int azo_compare_equal (const AZImplementation *lhs_impl, const AZValue 
  */
 unsigned int azo_compare_identical (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs, AZValue *result);
 
+/**
+ * @brief Order two values for comparison (< <= > >=)
+ *
+ * The ordering frontend, shared between constant folding and the runtime:
+ * - only arithmetic values (int8 through double) are orderable - everything
+ *   else (nulls, booleans, pointers, blocks, values, complex) returns
+ *   AZO_COMPARE_INVALID_TYPE
+ * - the ordering itself delegates to az_instance_compare, so values compare by
+ *   actual value across types with IEEE semantics: NaN is unordered and every
+ *   ordering operation with NaN as an operand is false (a valid comparison)
+ *
+ * The boolean result is always stored to result (as boolean_v), also when the
+ * returned code is not AZO_COMPARE_OK.
+ *
+ * @param lhs_impl the implementation of the left operand (NULL for untyped null)
+ * @param lhs the left operand value
+ * @param rhs_impl the implementation of the right operand (NULL for untyped null)
+ * @param rhs the right operand value
+ * @param operation the ordering operation (AZO_TERM_COMPARISON_LT/LE/GT/GE)
+ * @param result the location to store the boolean result
+ *
+ * @return the result code (AZO_COMPARE_*)
+ */
+unsigned int azo_compare_binary (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs, unsigned int operation, AZValue *result);
+
+/**
+ * @brief Order two values of a statically known same primitive type
+ *
+ * The typed ordering frontend: direct comparison of two values that are both
+ * known to be of the same arithmetic primitive type (int8 through double).
+ * As with azo_compare_binary, NaN is unordered - every ordering operation with
+ * a NaN operand is false.
+ *
+ * @param type the common type of both operands
+ * @param lhs the left operand value
+ * @param rhs the right operand value
+ * @param operation the ordering operation (AZO_TERM_COMPARISON_LT/LE/GT/GE)
+ * @param result the location to store the boolean result
+ *
+ * @return AZO_COMPARE_OK, or AZO_COMPARE_INVALID_TYPE for a non-orderable type
+ */
+unsigned int azo_compare_typed (unsigned int type, const AZValue *lhs, const AZValue *rhs, unsigned int operation, AZValue *result);
+
 unsigned int azo_compiler_compile_comparison (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *lhs, const AZONode *rhs, const AZONode *expr, AZOSource *src, unsigned int reg);
 
 #ifdef __cplusplus

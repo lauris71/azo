@@ -787,11 +787,23 @@ optimize_cast(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsigned i
 	AZONode *expr = node->children->next;
 	/* Fuse an array/map literal 'as' a signatured collection into a typed creation:
 	 * keep the literal (marked typed) instead of folding it to an any constant, so the
-	 * compiler emits a NEW_ARRAY/NEW_MAP with the element/value type. */
+	 * compiler emits a NEW_ARRAY/NEW_SET/NEW_MAP with the element/value type. Plain
+	 * (non-signature) heads like 'as az.set' keep the literal the same way. */
+	unsigned int head_type;
 	if (AZ_TYPE_IS_SIGNATURE (type->type)) {
 		const AZSignature *sig = az_signature_from_type (type->type);
-		if (sig && (((sig->head_type == AZ_TYPE_LIST) && (expr->term.type == AZO_TERM_LITERAL_ARRAY)) ||
-			((sig->head_type == AZ_TYPE_MAP) && (expr->term.type == AZO_TERM_LITERAL_MAP)))) {
+		head_type = sig ? sig->head_type : 0;
+	} else {
+		head_type = type->type;
+	}
+	if ((head_type == AZ_TYPE_LIST) || (head_type == AZ_TYPE_COLLECTION) || (head_type == AZ_TYPE_SET)) {
+		if (expr->term.type == AZO_TERM_LITERAL_ARRAY) {
+			expr->type = type->type;
+			return optimize_children (opt, ctx, expr, flags);
+		}
+	}
+	if ((head_type == AZ_TYPE_MAP) || (head_type == AZ_TYPE_COLLECTION)) {
+		if (expr->term.type == AZO_TERM_LITERAL_MAP) {
 			expr->type = type->type;
 			return optimize_children (opt, ctx, expr, flags);
 		}
@@ -838,9 +850,19 @@ optimize_binary(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsigned
 }
 
 static int
-optimize_comparison(AZOOptimizer *opt, AZONode *node, unsigned int flags)
+optimize_comparison(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsigned int flags)
 {
-	/* fixme: */
+	AZONode *lhs = node->children;
+	assert(lhs);
+	AZONode *rhs = lhs->next;
+	assert(rhs);
+	int result = optimize_node(opt, ctx, lhs, flags);
+	if (result) return result;
+	result = optimize_node(opt, ctx, rhs, flags);
+	if (result) return result;
+	if ((lhs->term.type == AZO_TERM_CONSTANT) && (rhs->term.type == AZO_TERM_CONSTANT) && (flags & AZO_OPTIMIZER_FLAG_CALC_CONST_EXPRESSIONS)) {
+		return azo_compiler_calculate_constant_comparison(opt, ctx, node);
+	}
 	return 0;
 }
 
@@ -970,7 +992,7 @@ optimize_node(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, unsigned i
 		case AZO_TERM_BINARY:
 			return optimize_binary(opt, ctx, node, flags);
 		case AZO_TERM_COMPARISON:
-			return optimize_comparison(opt, node, flags);
+			return optimize_comparison(opt, ctx, node, flags);
 		case AZO_TERM_ASSIGN:
 			return optimize_assign(opt, ctx, node, flags);
 		case AZO_TERM_TEST:

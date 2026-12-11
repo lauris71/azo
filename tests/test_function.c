@@ -40,9 +40,6 @@ typedef struct _TestObjectClass TestObjectClass;
 
 unsigned int test_object_get_type();
 
-static unsigned int print_tree = 0;
-static unsigned int print_bytecode = 0;
-
 static AZODataBlock static_data = {0};
 static AZOContext *globals = NULL;
 static AZBufferOutputStream *bostream = NULL;
@@ -127,7 +124,7 @@ test_program_with_this(AZOContext *ctx, const char *text, const AZImplementation
 
 	AZOProgram *prog = azo_compiler_compile (&comp, &comp_ctx, tree, src);
     if (!prog) return 1;
-    if (print_bytecode) azo_program_print_bytecode(prog);
+    if (print_code) azo_program_print_bytecode(prog);
 
     azo_interpreter_init(ctx->intr);
     azo_context_clear_exception(ctx);
@@ -378,7 +375,7 @@ test_function(void)
     /* Missing property fails */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.noSuchFunction(1,2,3);\n";
@@ -388,7 +385,7 @@ test_function(void)
     /* Clearly wrong signature fails */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.func(1,2,3);\n";
@@ -398,7 +395,7 @@ test_function(void)
     /* Overloaded function is resolved to exact first */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "return tobj.func(1);\n";
@@ -409,7 +406,7 @@ test_function(void)
     /* Overloaded function is resolved to member after exact */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "return tobj.func(\"a\");\n";
@@ -420,7 +417,7 @@ test_function(void)
     /* Non-function members are resolved to exact signature */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.prop = (int32 a, int64 b) int32 => {return 1002;};\n"
@@ -432,7 +429,7 @@ test_function(void)
     /* Non-function members are resolved to member signature */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.prop = (TestObject tobj, int32 a, int64 b) int32 => {return 1003;};\n"
@@ -444,7 +441,7 @@ test_function(void)
     /* A function with 32 arguments (the signature maximum) compiles and runs */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static char src[4096];
         char params[2048], call_args[2048];
         params[0] = 0;
@@ -461,7 +458,7 @@ test_function(void)
     /* A member call with 31 arguments ('this' fills the last signature slot) compiles and runs */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static char src[4096];
         char params[2048], call_args[2048];
         params[0] = 0;
@@ -504,7 +501,7 @@ test_function(void)
     /* Member block with locals in argument position: surrounding values are not clobbered */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.prop = (int32 a, any obj, int32 b) int32 => {return a * 100 + b;};\n"
@@ -520,7 +517,7 @@ test_function(void)
     /* try/catch inside a member block inside an expression: the exception reaches the binding slot */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.prop = (int32 a, any obj, int32 b) int32 => {return a * 100 + b;};\n"
@@ -540,7 +537,7 @@ test_function(void)
     /* Calling missing attribute throws NULL_DEREFERENCE */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj->doSomething(1,2,3);\n";
@@ -550,7 +547,7 @@ test_function(void)
     /* Calling non-function throws INVALID_TYPE */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj->doSomething = \"Do something!\";\n"
@@ -561,7 +558,7 @@ test_function(void)
     /* Calling with wrong signature throws SIGNATURE_MISMATCH */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj->doSomething = (int32 arg) => {return arg;};\n"
@@ -572,7 +569,7 @@ test_function(void)
     /* Calling with exact signature suceeds */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj->doSomething = (int32 arg) int32 => {return arg;};\n"
@@ -585,7 +582,7 @@ test_function(void)
     /* Attribute lambda signature is exact */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj->doSomething = (int32 arg) int32 => {return arg;};\n"
@@ -599,7 +596,7 @@ test_function(void)
     /* Calling static with exact signature suceeds */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "function doSomething = (int32 arg) int32 => {return arg;};\n"
             "TestObject tobj = new TestObject(\"Hello\");\n"
@@ -613,7 +610,7 @@ test_function(void)
     /* Calling static with method signature suceeds */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "function doSomething = (TestObject tobj, int32 arg) int32 => {return arg;};\n"
             "TestObject tobj = new TestObject(\"Hello\");\n"
@@ -629,7 +626,7 @@ test_function(void)
     /* Property has priority over attribute */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.prop = (int32 a, int64 b) int32 => {return 1010;};\n"
@@ -646,7 +643,7 @@ test_function(void)
     /* new TestObject("Hello") */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "bofs.print(tobj.text);\n";
@@ -662,7 +659,7 @@ test_function(void)
     /* Explicit static call */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = TestObject.build(\"Hello\");\n"
             "bofs.print(tobj.text);\n";
@@ -678,7 +675,7 @@ test_function(void)
     /* Set a property member with full signature and call as member */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "TestObject tobj = new TestObject(\"Hello\");\n"
             "tobj.print_tobj_i32 = (TestObject tobj, int32 arg) int32 => {bofs.print(arg + 5);return arg + 5;};\n"
@@ -691,6 +688,56 @@ test_function(void)
         fprintf(stderr, "Output: %s\n", str);
         TEST_ASSERT_EQUAL_STRING("42", str);
         free(str);
+    }
+    /* A short lambda assigned to a member-signature property is adapted to the
+     * member form: the receiver is elided from the slot signature and the closure
+     * is stored with the full member signature and a skip-receiver flag */
+    {
+        print_tree = 0;
+        print_code = 0;
+        static const char *src =
+            "TestObject tobj = new TestObject(\"Hello\");\n"
+            "tobj.print_tobj_i32 = (int32 arg) int32 => {bofs.print(arg + 5);return arg + 5;};\n"
+            "tobj.print_tobj_i32(37);\n";
+		az_buffer_output_stream_reset(bostream);
+        TestObject *tobj = (TestObject *) az_object_new(TYPE_TESTOBJ);
+        TEST_ASSERT(test_program_with_this(globals, src, AZ_IMPL_FROM_TYPE(TYPE_TESTOBJ), tobj, 4, arg_names, arg_impls, arg_vals, AZ_TYPE_NONE, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_PTR(NULL, ret_impl);
+        char *str = strndup((const char *) bostream->buffer, bostream->pos);
+        fprintf(stderr, "Output: %s\n", str);
+        TEST_ASSERT_EQUAL_STRING("42", str);
+        free(str);
+    }
+    /* The adapted lambda captures 'this' (the assignment target): the receiver is
+     * dropped at invoke, so 'this' inside the body is the property owner */
+    {
+        print_tree = 0;
+        print_code = 0;
+        static const char *src =
+            "TestObject tobj = new TestObject(\"Hello\");\n"
+            "tobj.print_tobj_i32 = (int32 arg) int32 => {bofs.print(this.text);return arg;};\n"
+            "tobj.print_tobj_i32(37);\n";
+		az_buffer_output_stream_reset(bostream);
+        TestObject *tobj = (TestObject *) az_object_new(TYPE_TESTOBJ);
+        TEST_ASSERT(test_program_with_this(globals, src, AZ_IMPL_FROM_TYPE(TYPE_TESTOBJ), tobj, 4, arg_names, arg_impls, arg_vals, AZ_TYPE_NONE, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_PTR(NULL, ret_impl);
+        char *str = strndup((const char *) bostream->buffer, bostream->pos);
+        fprintf(stderr, "Output: %s\n", str);
+        TEST_ASSERT_EQUAL_STRING("Hello", str);
+        free(str);
+    }
+    /* Only a directly created lambda is adapted: assigning a stored lambda to a
+     * member-signature property is a plain store, and the signature mismatch fails */
+    {
+        print_tree = 0;
+        print_code = 0;
+        static const char *src =
+            "TestObject tobj = new TestObject(\"Hello\");\n"
+            "any a = (int32 arg) int32 => {return arg;};\n"
+            "tobj.print_tobj_i32 = a;\n";
+        TestObject *tobj = (TestObject *) az_object_new(TYPE_TESTOBJ);
+        TEST_ASSERT(test_program_with_this(globals, src, AZ_IMPL_FROM_TYPE(TYPE_TESTOBJ), tobj, 4, arg_names, arg_impls, arg_vals, AZ_TYPE_NONE, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_INVALID_VALUE, globals->az_ctx.exc.type);
     }
     /* A complex program */
     {
@@ -715,7 +762,7 @@ test_function(void)
     /* A bit more complex call */
     {
         print_tree = 0;
-        print_bytecode = 0;
+        print_code = 0;
         static const char *src =
             "all = { 1, 2, 3, 4, 5 };\n"
             "odd = { 1, 3, 5 };\n"

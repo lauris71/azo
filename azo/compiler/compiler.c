@@ -138,6 +138,7 @@ static unsigned int compile_sentence (AZOCompiler *comp, AZOCompilerContext *ctx
 static unsigned int compile_block (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src);
 static int compile_member_block_ex (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src, unsigned int discard);
 void compile_assign_check (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *rhs, unsigned int lhs_type);
+static unsigned int compile_select (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src);
 
 /**
  * @brief Updated chained jmp instructions to point to the current instruction pointer.
@@ -224,7 +225,7 @@ compile_this(AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZ
  */
 
 static unsigned int
-compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lval, const AZONode *expr)
+compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lval, const AZONode *expr, unsigned int member_lambda)
 {
 	AZOCode *code = &ctx->frame->code;
 	if (lval->type == LVALUE_STACK) {
@@ -236,7 +237,11 @@ compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lv
 		/* [..., value, ...] */
 	} else if (lval->type == LVALUE_PROPERTY) {
 		/* [instance, key, value] */
-		azo_code_write_SET_PROPERTY (code, expr);
+		if (member_lambda) {
+			azo_code_write_SET_MEMBER_PROPERTY (code, expr);
+		} else {
+			azo_code_write_SET_PROPERTY (code, expr);
+		}
 		ctx->n_stack -= 2;
 		/* [true] */
 		/* [instance, key, value, false] */
@@ -253,7 +258,11 @@ compile_assign_to_lvalue (AZOCompiler *comp, AZOCompilerContext *ctx, LValue *lv
 		/* [] */
 	} else if (lval->type == LVALUE_PROPERTY_OR_ATTRIBUTE) {
 		/* [instance, key, value] */
-		azo_code_write_SET_PROPERTY (code, expr);
+		if (member_lambda) {
+			azo_code_write_SET_MEMBER_PROPERTY (code, expr);
+		} else {
+			azo_code_write_SET_PROPERTY (code, expr);
+		}
 		ctx->n_stack -= 2;
 		/* [true] */
 		/* [instance, key, value, false] */
@@ -868,7 +877,7 @@ compile_prefix_arithmetic (AZOCompiler *comp, AZOCompilerContext *ctx, const AZO
 			return 0;
 		}
 		/* LValue, Value */
-		compile_assign_to_lvalue (comp, ctx, &lval, NULL);
+		compile_assign_to_lvalue (comp, ctx, &lval, NULL, 0);
 	} else {
 		azo_code_write_PUSH_EMPTY (code, AZ_TYPE_NONE, expr);
 		ctx->n_stack += 1;
@@ -892,7 +901,7 @@ compile_prefix_arithmetic (AZOCompiler *comp, AZOCompilerContext *ctx, const AZO
 		azo_code_write_DUPLICATE (code, lval.n_elements, expr);
 		ctx->n_stack += 1;
 		/* Value, [LValue], Value */
-		compile_assign_to_lvalue (comp, ctx, &lval, NULL);
+		compile_assign_to_lvalue (comp, ctx, &lval, NULL, 0);
 		/* Value */
 	}
 
@@ -945,7 +954,7 @@ compile_suffix (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr,
 		fprintf (stderr, "compile_suffix: Invalid expression subtype %u\n", expr->term.subtype);
 		return 0;
 	}
-	compile_assign_to_lvalue (comp, ctx, &lval, NULL);
+	compile_assign_to_lvalue (comp, ctx, &lval, NULL, 0);
 	return 1;
 }
 
@@ -1100,23 +1109,65 @@ compile_map_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *
 }
 
 static unsigned int
+compile_set_literal (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src, unsigned int el_type)
+{
+	const AZONode *child;
+	unsigned int size = 0;
+	AZOCode *code = &ctx->frame->code;
+	for (child = node->children; child; child = child->next) size += 1;
+	/* Create new set (the signature arg - element type - is taken from the stack) */
+	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &size, node);
+	ctx->n_stack += 1;
+	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_UINT32, (const AZValue *) &el_type, node);
+	ctx->n_stack += 1;
+	azo_code_write_ic (code, NEW_SET, node);
+	ctx->n_stack -= 1;
+	for (child = node->children; child; child = child->next) {
+		azo_compiler_compile_expression (comp, ctx, child, src);
+		if (el_type != AZ_TYPE_ANY) {
+			azo_code_write_ic_u32 (code, AZO_TC_CONVERT_TYPE_EXACT, el_type, node);
+		}
+		azo_code_write_ic (code, WRITE_SET_ELEMENT, node);
+		ctx->n_stack -= 1;
+	}
+	return 1;
+}
+
+static unsigned int
 compile_test (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src)
 {
 	AZOCode *code = &ctx->frame->code;
 	AZONode *lhs = node->children;
 	AZONode *rhs = lhs->next;
-	/* fixme: Implement expression type? */
 	if (!azo_compiler_compile_expression (comp, ctx, lhs, src)) return 0;
-	if (!azo_compiler_compile_expression (comp, ctx, rhs, src)) return 0;
-	azo_code_write_ic_u8(code, AZO_TC_TYPE_OF_CLASS, 0, node);
-	ctx->n_stack += 1;
-	if (node->term.subtype == AZO_TERM_TEST_IS) {
-		azo_code_write_TEST_TYPE (code, AZO_TC_TYPE_IS, 2, node);
+	
+	/* RHS is either a class value (e.g. 'int32') or a type node (e.g. 'az.collection<int32>').
+	 * For a type node, use immediate opcode; otherwise compile as class value. */
+	if (rhs->term.type == AZO_TERM_TYPE) {
+		/* Type node: use immediate opcode. The immediate test pushes a boolean
+		 * but keeps the tested value, so drop the value below the boolean. */
+		unsigned int rhs_type = rhs->type;
+		if (node->term.subtype == AZO_TERM_TEST_IS) {
+			azo_code_write_ic_u8_u32(code, AZO_TC_TYPE_IS_IMMEDIATE, 0, rhs_type, node);
+		} else {
+			azo_code_write_ic_u8_u32(code, AZO_TC_TYPE_IMPLEMENTS_IMMEDIATE, 0, rhs_type, node);
+		}
+		ctx->n_stack += 1;
+		azo_code_write_REMOVE (code, 1, 1, node);
+		ctx->n_stack -= 1;
 	} else {
-		azo_code_write_TEST_TYPE (code, AZO_TC_TYPE_IMPLEMENTS, 2, node);
+		/* Class value: compile and use TYPE_OF_CLASS */
+		if (!azo_compiler_compile_expression (comp, ctx, rhs, src)) return 0;
+		azo_code_write_ic_u8(code, AZO_TC_TYPE_OF_CLASS, 0, node);
+		ctx->n_stack += 1;
+		if (node->term.subtype == AZO_TERM_TEST_IS) {
+			azo_code_write_TEST_TYPE (code, AZO_TC_TYPE_IS, 2, node);
+		} else {
+			azo_code_write_TEST_TYPE (code, AZO_TC_TYPE_IMPLEMENTS, 2, node);
+		}
+		azo_code_write_REMOVE (code, 1, 2, node);
+		ctx->n_stack -= (2);
 	}
-	azo_code_write_REMOVE (code, 1, 2, node);
-	ctx->n_stack -= (2);
 	return 1;
 }
 
@@ -1126,16 +1177,54 @@ compile_cast (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, A
 	AZONode *type = node->children;
 	AZONode *val = type->next;
 
-	/* Fuse an array/map literal 'as' a signatured collection into a typed creation:
-	 * {1,2,3} as array<int8> builds a ValueArray<int8> directly (its signature is
-	 * array<int8>), instead of an any array followed by a failing interface cast */
+	/* Fuse a literal 'as' a collection interface into a typed creation:
+	 * {1,2,3} as array<int8> builds a ValueArray<int8>, {1,2,3} as set<int32> a
+	 * HashSet<int32> and {1:2} as collection<int32> a HashMap<any,int32>, instead
+	 * of an any collection followed by a failing interface cast. The target is
+	 * either a plain interface (map/array/collection/set - any params) or a
+	 * signature (collection<int32> - concrete params). */
+	unsigned int head_type;
+	unsigned int param0 = AZ_TYPE_ANY, param1 = AZ_TYPE_ANY;
 	if (AZ_TYPE_IS_SIGNATURE (type->type)) {
 		const AZSignature *sig = az_signature_from_type (type->type);
-		if (sig && (val->term.type == AZO_TERM_LITERAL_ARRAY) && (sig->head_type == AZ_TYPE_LIST) && (sig->n_params == 1)) {
-			return compile_array_literal (comp, ctx, val, src, sig->params[0]);
+		head_type = sig->head_type;
+		if (sig->n_params > 0) param0 = sig->params[0];
+		if (sig->n_params > 1) param1 = sig->params[1];
+	} else {
+		head_type = type->type;
+	}
+	if (val->term.type == AZO_TERM_LITERAL_ARRAY) {
+		if (head_type == AZ_TYPE_LIST) {
+			if (!compile_array_literal (comp, ctx, val, src, param0)) return 0;
+			/* Box the concrete typed array to the requested interface */
+			azo_code_write_ic_u32(&ctx->frame->code, AZO_TC_GET_INTERFACE_IMMEDIATE, type->type, node);
+			return 1;
 		}
-		if (sig && (val->term.type == AZO_TERM_LITERAL_MAP) && (sig->head_type == AZ_TYPE_MAP) && (sig->n_params == 2)) {
-			return compile_map_literal (comp, ctx, val, src, sig->params[0], sig->params[1]);
+		if (head_type == AZ_TYPE_COLLECTION) {
+			/* An array literal as collection<V> is a list-backed collection */
+			if (!compile_array_literal (comp, ctx, val, src, param0)) return 0;
+			azo_code_write_ic_u32(&ctx->frame->code, AZO_TC_GET_INTERFACE_IMMEDIATE, type->type, node);
+			return 1;
+		}
+		if (head_type == AZ_TYPE_SET) {
+			if (!compile_set_literal (comp, ctx, val, src, param0)) return 0;
+			/* Box the concrete typed set to the requested interface */
+			azo_code_write_ic_u32(&ctx->frame->code, AZO_TC_GET_INTERFACE_IMMEDIATE, type->type, node);
+			return 1;
+		}
+	}
+	if (val->term.type == AZO_TERM_LITERAL_MAP) {
+		if (head_type == AZ_TYPE_MAP) {
+			if (!compile_map_literal (comp, ctx, val, src, param0, param1)) return 0;
+			/* Box the concrete typed map to the requested interface */
+			azo_code_write_ic_u32(&ctx->frame->code, AZO_TC_GET_INTERFACE_IMMEDIATE, type->type, node);
+			return 1;
+		}
+		if (head_type == AZ_TYPE_COLLECTION) {
+			/* A map literal as collection<V> keeps any keys and the requested value type */
+			if (!compile_map_literal (comp, ctx, val, src, AZ_TYPE_ANY, param0)) return 0;
+			azo_code_write_ic_u32(&ctx->frame->code, AZO_TC_GET_INTERFACE_IMMEDIATE, type->type, node);
+			return 1;
 		}
 	}
 
@@ -1248,6 +1337,8 @@ compile_expression_rvalue (AZOCompiler *comp, AZOCompilerContext *ctx, const AZO
 		if (!azo_compiler_compile_arithmetic (comp, ctx, node->children, node->children->next, node, src)) return 0;
 	} else if (node->term.type == AZO_TERM_TEST) {
 		if (!compile_test (comp, ctx, node, src)) return 0;
+	} else if (node->term.type == AZO_TERM_SELECT) {
+		if (!compile_select (comp, ctx, node, src)) return 0;
 	} else if (node->term.type == AZO_TERM_CAST) {
 		if (!compile_cast (comp, ctx, node, src)) return 0;
 	} else if (node->term.type == AZO_TERM_MODE_EXPRESSION) {
@@ -1475,7 +1566,12 @@ compile_assign (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *left,
 		compile_assign_check(comp, ctx, right, left->type);
 	}
 	/* Actual assignment */
-	if (!compile_assign_to_lvalue (comp, ctx, &lval, left)) return 0;
+	/* A non-static lambda assigned to a property stores a member function: the
+	 * parser wraps its body in a member block (this is the target), so the closure
+	 * signature has no receiver; SET_MEMBER_PROPERTY adapts it to the property's
+	 * member signature at runtime (or rejects if neither form matches) */
+	unsigned int member_lambda = (right->term.type == AZO_TERM_FUNCTION) && (right->term.subtype == AZO_TERM_LAMBDA) && !(right->term.flags & AZO_TERM_FLAG_STATIC);
+	if (!compile_assign_to_lvalue (comp, ctx, &lval, left, member_lambda)) return 0;
 	return 1;
 }
 
@@ -1923,7 +2019,7 @@ compile_cycle (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node,
 	cycle_begin = azo_frame_get_current_ip (ctx->frame);
 	/* Test condition */
 	if (test_at_begin) {
-		azo_code_compile_expression_and_type_check(comp, ctx, test_at_begin, 0, AZ_TYPE_BOOLEAN, src);
+		if (!azo_code_compile_expression_and_type_check(comp, ctx, test_at_begin, 0, AZ_TYPE_BOOLEAN, src)) return 0;
 		/* Jump out of cycle if condition was FALSE */
 		cycle_end = azo_code_write_JMP32 (code, JMP_32_IF_NOT, 0, NULL);
 		ctx->n_stack -= 1;
@@ -1937,7 +2033,7 @@ compile_cycle (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node,
 	/* Step */
 	if (step) compile_silent_statement(comp, ctx, step, src);
 	if (test_at_end) {
-		azo_code_compile_expression_and_type_check(comp, ctx, test_at_end, 0, AZ_TYPE_BOOLEAN, src);
+		if (!azo_code_compile_expression_and_type_check(comp, ctx, test_at_end, 0, AZ_TYPE_BOOLEAN, src)) return 0;
 		/* Jump back if condition is true */
 		azo_code_write_JMP32 (code, JMP_32_IF, cycle_begin, NULL);
 		ctx->n_stack -= 1;
@@ -2017,6 +2113,25 @@ compile_do(AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr, AZOS
  */
 
 static unsigned int
+compile_select (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src)
+{
+	AZONode *cond = node->children;
+	AZONode *if_true = cond->next;
+	AZONode *if_false = if_true->next;
+	AZOCode *code = &ctx->frame->code;
+
+	if (!azo_code_compile_expression_and_type_check(comp, ctx, cond, 0, AZ_TYPE_BOOLEAN, src)) return 0;
+	unsigned int not_true = azo_code_write_JMP32(code, JMP_32_IF_NOT, 0, cond);
+	ctx->n_stack -= 1;
+	if (!azo_compiler_compile_expression (comp, ctx, if_true, src)) return 0;
+	unsigned int end = azo_code_write_JMP32(code, JMP_32, 0, if_true);
+	azo_code_update_JMP32 (code, not_true);
+	if (!azo_compiler_compile_expression (comp, ctx, if_false, src)) return 0;
+	azo_code_update_JMP32 (code, end);
+	return 1;
+}
+
+static unsigned int
 compile_if (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZOSource *src)
 {
 	AZONode *cond = node->children;
@@ -2024,7 +2139,7 @@ compile_if (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node, AZO
 	AZONode *iffalse = iftrue->next;
 	AZOCode *code = &ctx->frame->code;
 
-	azo_code_compile_expression_and_type_check(comp, ctx, cond, 0, AZ_TYPE_BOOLEAN, src);
+	if (!azo_code_compile_expression_and_type_check(comp, ctx, cond, 0, AZ_TYPE_BOOLEAN, src)) return 0;
 	/* Jump conditionally to NOT TRUE statement */
 	unsigned int not_true = azo_code_write_JMP32(code, JMP_32_IF_NOT, 0, cond);
 	ctx->n_stack -= 1;

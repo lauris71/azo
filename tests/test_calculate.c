@@ -41,8 +41,8 @@ optimize_text(AZOContext *ctx, const char *text, AZOParser *parser, AZOSource **
 	return (result) ? NULL : tree;
 }
 
-static unsigned int print_tree = 0;
-static unsigned int print_code = 0;
+unsigned int print_tree = 0;
+unsigned int print_code = 0;
 
 static const char *binary_arithmetic_i32_src = ""
 "int32 a = 31;\n"
@@ -263,10 +263,30 @@ test_calculate(void)
         TEST_ASSERT(test_program(globals, binary_comparison_src, 3, arg_names, arg_impls, arg_vals, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
         TEST_ASSERT_EQUAL_PTR(AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32), ret_impl);
         TEST_ASSERT_EQUAL_INT(42, ret_val.int32_v);
-		char *str = strndup((const char *) bostream->buffer, bostream->pos);
+        char *str = strndup((const char *) bostream->buffer, bostream->pos);
 		fprintf(stderr, "Output: %s\n", str);
 		TEST_ASSERT_EQUAL_STRING("false true false false true true", str);
 		free(str);
+    }
+	/* Constant comparisons fold at compile time, including NaN ordering
+	 * (NaN is unordered: every ordering comparison with NaN is false)
+	 * NaN == NaN is true (the azo equality rule) */
+    {
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+		az_buffer_output_stream_reset(bostream);
+        TEST_ASSERT(test_program(globals,
+            "double n = 0.0/0.0;\n"
+            "if (n < 1.0) return 1;\n"
+            "if (n > 1.0) return 2;\n"
+            "if (n <= 1.0) return 3;\n"
+            "if (n >= 1.0) return 4;\n"
+            "if (n == 1.0) return 5;\n"
+            "if (!(n == n)) return 6;\n"
+            "return 42;\n",
+            0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_NONE, globals->az_ctx.exc.type);
+        TEST_ASSERT_EQUAL_INT(42, ret_val.int32_v);
     }
 	/* Increment/Decrement postfix operations */
     {
@@ -541,8 +561,7 @@ test_calculate(void)
 	/* Equality: boolean vs. number comparison throws INVALID_TYPE */
     {
         const AZImplementation *ret_impl;
-        AZValue ret_val;
-        TEST_ASSERT(test_program(globals,
+        AZValue ret_val;        TEST_ASSERT(test_program(globals,
             "any a = true;\n"
             "any b = 1;\n"
             "if (a == b) return 1;\n"
@@ -966,68 +985,6 @@ test_calculate(void)
         TEST_ASSERT_EQUAL_INT32(1, ret->children->value.v.int32_v);
         free_parse(&parser, src, tree);
     }
-	/* Generic type expressions (language.txt: Type_expression) resolve to signature types */
-	{
-		const AZImplementation *ret_impl;
-		AZValue ret_val;
-		/* array<int32> (1 param) resolves */
-		TEST_ASSERT(test_program(globals, "array<int32> a; return 1;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
-		/* array shorthand int32[] is array<int32> */
-		TEST_ASSERT(test_program(globals, "int32[] a; return 2;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(2, ret_val.int32_v);
-		/* map<K,V> (2 params) resolves */
-		TEST_ASSERT(test_program(globals, "map<string, any> m; return 3;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
-		/* nested generics (the '>>' is split into two closers) */
-		TEST_ASSERT(test_program(globals, "map<string, array<int32>> m; return 4;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(4, ret_val.int32_v);
-		/* array of map, via the shorthand following type arguments */
-		TEST_ASSERT(test_program(globals, "map<string, int32>[] a; return 5;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(5, ret_val.int32_v);
-		/* wrong arity is a compile error (map needs two type arguments) */
-		TEST_ASSERT(test_program(globals, "map<int32> m; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
-		/* non-generic head given type arguments is a compile error */
-		TEST_ASSERT(test_program(globals, "int32<int32> a; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
-	}
-	/* Typed collection built by casting a literal with 'as' - the literal + cast is
-	 * fused into a typed creation, so the value carries the element/value type */
-	{
-		const AZImplementation *ret_impl;
-		AZValue ret_val;
-		TEST_ASSERT(test_program(globals, "array<int32> a = {1,2,3} as array<int32>; return a[0];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
-		TEST_ASSERT(test_program(globals, "array<int8> a = {1,2,3} as array<int8>; return a[2];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
-		TEST_ASSERT(test_program(globals, "int8[] a = {4,5,6} as int8[]; return a[1];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(5, ret_val.int32_v);
-		/* typed map: key and value types */
-		TEST_ASSERT(test_program(globals, "map<string,int8> m = {\"a\":1, \"b\":2} as map<string,int8>; return m[\"a\"];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
-		/* elements must convert exactly: magnitude overflow and rounding throw */
-		TEST_ASSERT(test_program(globals, "array<int8> a = {1,300} as array<int8>; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT(globals->az_ctx.exc.type != AZ_EXCEPTION_NONE);
-		TEST_ASSERT(test_program(globals, "array<int8> a = {1,2.5} as array<int8>; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT(globals->az_ctx.exc.type != AZ_EXCEPTION_NONE);
-		/* the exact rule is only for literal construction */
-		TEST_ASSERT(test_program(globals, "int16[] a = {1,2,3.14} as int16[]; return 0;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT(globals->az_ctx.exc.type != AZ_EXCEPTION_NONE);
-		/* element assignment converts like a typed variable (int16 b = 3.14), not exact */
-		TEST_ASSERT(test_program(globals, "int16[] a = {0} as int16[]; a[0] = 3.14; return a[0];", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(3, ret_val.int32_v);
-	}
-	/* Parametrized new + method lookup by instance type (hidden-receiver 'new') */
-	{
-		const AZImplementation *ret_impl;
-		AZValue ret_val;
-		/* typed assignment: the ArrayList<int32> is viewed as list<int32> */
-		TEST_ASSERT(test_program(globals, "list<int32> l = new az.ArrayList<int32>(10); return 1;", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(1, ret_val.int32_v);
-		/* method lookup by instance type: insert/get specialize to (int64, elem)/elem.
-		 * new az.ArrayList<int32>(10) is size 0 (10 = reserved capacity), so insert to grow */
-		TEST_ASSERT(test_program(globals, "list<int32> l = new az.ArrayList<int32>(10); l.insert(0, 5); return l.get(0);", 0, NULL, NULL, NULL, AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
-		TEST_ASSERT_EQUAL_INT(5, ret_val.int32_v);
-	}
 	azo_context_delete(globals);
 }
 

@@ -260,9 +260,9 @@ azo_code_write_EQUAL_TYPED (AZOCode *code, uint32_t type, const AZONode *node)
 }
 
 static inline void
-azo_code_write_COMPARE_TYPED (AZOCode *code, uint32_t type, const AZONode *node)
+azo_code_write_COMPARE_TYPED (AZOCode *code, unsigned int typecode, uint32_t type, const AZONode *node)
 {
-	azo_code_write_ic_u8(code, AZO_TC_COMPARE_TYPED, type, node);
+	azo_code_write_ic_u8(code, typecode, type, node);
 }
 
 static inline void
@@ -286,6 +286,12 @@ static inline void
 azo_code_write_SET_PROPERTY(AZOCode *code, const AZONode *node)
 {
 	azo_code_write_ic(code, AZO_TC_SET_PROPERTY, node);
+}
+
+static inline void
+azo_code_write_SET_MEMBER_PROPERTY(AZOCode *code, const AZONode *node)
+{
+	azo_code_write_ic(code, SET_MEMBER_PROPERTY, node);
 }
 
 static inline void

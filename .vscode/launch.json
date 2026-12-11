@@ -56,6 +56,14 @@
             "program": "${workspaceFolder}/build/tests/azo_test",
             "args": ["function"],
             "cwd": "${workspaceFolder}/build/tests/"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Test collections",
+            "program": "${workspaceFolder}/build/tests/azo_test",
+            "args": ["collections"],
+            "cwd": "${workspaceFolder}/build/tests/"
         }
     ]
 }

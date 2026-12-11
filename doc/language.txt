@@ -446,8 +446,11 @@ Map_literal:
 # The head resolves to a generic type (map, array, collection, ...) and the number
 # of type arguments must match its parameter count: map takes two (key, value),
 # array and collection take one. Type arguments are themselves type expressions and
-# nest (list<map<string, int32>>). Instantiated types are reified (not erased), so
+# nest (az.list<az.map<string, int32>>). Instantiated types are reified (not erased), so
 # container element types are enforced at run time as well as compile time.
+# Container heads live under the az namespace (az.array, az.list, az.map, az.collection,
+# az.set). The 'array' name (and the [] suffix) is also available in the global scope
+# as the synonym of az.list; the other containers require the az prefix.
 # Angle brackets are unambiguous here because a type expression only appears in a
 # type position, never where '<' could begin a comparison; when nesting closes two
 # generics at once the '>>' is split into two '>'.
@@ -473,6 +476,14 @@ Array_dimensions:
 #   {1, 2, 3} as array<int8>
 #   {1, 2, 3} as int32[]              # the same, via the array shorthand
 #   {1: 2, 3: 4} as map<string, int32>
+# The cast target may be any collection head - array/list, map, set or collection -
+# with any or missing type arguments defaulting to 'any':
+#   {1, 2, 3} as az.set<int8>         # HashSet<int8>, viewed as set<int8>
+#   {1, 2, 3} as az.set               # the same with an any element type
+#   {1: 2} as az.collection<int32>    # HashMap<any,int32>, viewed as collection<int32>
+#   {1: 2} as az.map                  # HashMap<any,any>, viewed as map
+# An array literal cast to collection/set builds a list/set-backed collection; a map
+# literal cast to collection keeps any keys and the requested value type.
 # Each element/key/value is converted to the type argument like a call argument, but
 # for a literal the conversion must be exact - a lossy change (rounding or clamping)
 # throws. So {1,2,3} as array<int8> works (1,2,3 fit int8) while {1,300} as array<int8>
@@ -536,6 +547,17 @@ Arguments:
 # class properties) but is not a method - classes cannot be modified from scripts.
 # static forces a plain function with exactly the declared signature in any context.
 #
+# Assigning a lambda to a function-typed property that declares a member signature
+# (a leading receiver argument, e.g. function (Widget, float, float) int32) tries
+# the exact signature first; if the lambda's arguments match the signature with the
+# receiver elided, the lambda is stored as the member function: its closure keeps
+# the captured this, its signature is rewritten to the full member form and the
+# interpreter skips the leading receiver at every call. Only a directly created
+# lambda is adapted this way - assigning a stored function value (any a = ...;
+# widget.onMouseMove = a) is a plain store, and the signature mismatch fails.
+# To bind the call-site receiver instead of the captured this, write the receiver
+# explicitly: (Widget w, float x, float y) int32 => { w. ... }.
+#
 # Evaluating a lambda expression creates a new closure every time; captures are
 # read-only snapshots. All AZActiveObject captures (including this) are weak -
 # closures never extend ActiveObject lifetimes; a dead capture reads as null.
@@ -557,6 +579,13 @@ Argument_definition:
   Type... NAME
   NAME
 
+# Type is a full Type_expression, so generic and specialized argument types work:
+#   (string[] coll, int32 b) boolean => ...
+#   (az.list<string> coll) boolean => ...
+#   (az.map<string, int32> m, int32 k) int32 => m.get(k)
+# and the typedness rule applies to the declaration, not the type shape - either
+# all arguments carry an explicit type or none do (see Lambda).
+#
 # Varargs (Type... NAME) declare a variadic parameter - it has to be the last
 # argument of the lambda and needs an explicit type (use any... for heterogeneous
 # arguments). A call may pass any number of arguments (zero or more) in the
@@ -622,6 +651,10 @@ Comparison:
 # == / != compare values (with the usual type coercion)
 # === / !== are identity comparisons - same reference (or identical value), no coercion;
 # they are the only valid comparisons for values of different types
+# < <= > >= order arithmetic values (int8 through double) by actual value across types;
+# the comparison is exact (no precision loss for integer/floating mixes) and follows
+# IEEE NaN semantics - NaN is unordered, so every ordering comparison with a NaN
+# operand is false (comparisons of other operand types throw INVALID_TYPE)
 
 Logical_operation:
   Expression && Expression

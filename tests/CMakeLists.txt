@@ -17,6 +17,7 @@ add_executable(azo_test
     test_calculate_binary.c
     test_function.c
     test_stack.c
+    collections.c
 )
 
 target_compile_definitions(azo_test PRIVATE UNITY_INCLUDE_DOUBLE)
