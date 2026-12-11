@@ -46,6 +46,8 @@ main(int argc, const char *argv[])
             RUN_TEST(test_assign);
         } else if (!strcmp(argv[i], "comparison")) {
             RUN_TEST(test_comparison);
+        } else if (!strcmp(argv[i], "increment")) {
+            RUN_TEST(test_increment);
         } else if (!strcmp(argv[i], "function")) {
             RUN_TEST(test_function);
         } else if (!strcmp(argv[i], "cycles")) {
@@ -604,6 +606,65 @@ test_comparison(void)
         const AZImplementation *ret_impl;
         AZValue ret_val;
         TEST_ASSERT(test_program_noargs(ctx, "any s = \"foo\";\nany one = 1.0;\nany r = s < one;\nreturn 0;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_INVALID_TYPE, ctx->az_ctx.exc.type);
+        azo_context_delete(ctx);
+    }
+}
+
+/* Increment/decrement preserve the type of the lvalue - they compute like
+ * x = x ± 1 (the operation is performed with an int32 literal 1 and the result
+ * is converted back to the operand's own type), so small integer types keep
+ * their type and overflow is handled the same way as in assignment */
+
+void
+test_increment(void)
+{
+    /* Prefix and suffix on a typed variable keep the value type */
+    TEST_ASSERT_EQUAL_INT(6, run_program("int8 x = 5;\nx++;\nreturn x;\n"));
+    TEST_ASSERT_EQUAL_INT(6, run_program("int8 x = 5;\n++x;\nreturn x;\n"));
+    TEST_ASSERT_EQUAL_INT(4, run_program("uint16 x = 5;\nx--;\nreturn x;\n"));
+    /* The type of the lvalue is preserved behind the back */
+    TEST_ASSERT_EQUAL_INT(1, run_program("int8 x = 5;\nx++;\nreturn x is int8;\n"));
+    TEST_ASSERT_EQUAL_INT(1, run_program("uint16 x = 5;\nx--;\nreturn x is uint16;\n"));
+    TEST_ASSERT_EQUAL_INT(1, run_program("int64 x = 5;\nx++;\nreturn x is int64;\n"));
+    /* any-typed values are incremented in their runtime type */
+    TEST_ASSERT_EQUAL_INT(1, run_program("int8 a = 5;\nany x = a;\nx++;\nreturn x is int8;\n"));
+    TEST_ASSERT_EQUAL_INT(6, run_program("int8 a = 5;\nany x = a;\nx++;\nreturn x;\n"));
+    /* Suffix returns the previous value, the variable is updated */
+    TEST_ASSERT_EQUAL_INT(5, run_program("int8 x = 5;\nint32 y = x++;\nreturn y;\n"));
+    TEST_ASSERT_EQUAL_INT(6, run_program("int8 x = 5;\nint32 y = x++;\nreturn x;\n"));
+    /* Prefix returns the new value */
+    TEST_ASSERT_EQUAL_INT(6, run_program("int8 x = 5;\nint32 y = ++x;\nreturn y;\n"));
+    TEST_ASSERT_EQUAL_INT(4, run_program("int8 x = 5;\nint32 y = --x;\nreturn x;\n"));
+    /* Overflow is detected like x = x + 1 */
+    {
+        az_init();
+        AZOContext *ctx = azo_context_new();
+        azo_context_define_basic_types(ctx);
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program_noargs(ctx, "int8 x = 127;\nx++;\nreturn 0;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZO_EXCEPTION_CHANGE_OF_MAGNITUDE, ctx->az_ctx.exc.type);
+        azo_context_delete(ctx);
+    }
+    {
+        az_init();
+        AZOContext *ctx = azo_context_new();
+        azo_context_define_basic_types(ctx);
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program_noargs(ctx, "uint8 x = 255;\nx++;\nreturn 0;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+        TEST_ASSERT_EQUAL_UINT32(AZO_EXCEPTION_CHANGE_OF_MAGNITUDE, ctx->az_ctx.exc.type);
+        azo_context_delete(ctx);
+    }
+    /* Non-arithmetic lvalues throw INVALID_TYPE */
+    {
+        az_init();
+        AZOContext *ctx = azo_context_new();
+        azo_context_define_basic_types(ctx);
+        const AZImplementation *ret_impl;
+        AZValue ret_val;
+        TEST_ASSERT(test_program_noargs(ctx, "string x = \"a\";\nx++;\nreturn 0;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
         TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_INVALID_TYPE, ctx->az_ctx.exc.type);
         azo_context_delete(ctx);
     }

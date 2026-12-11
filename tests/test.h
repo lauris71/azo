@@ -33,6 +33,7 @@ void test_compile(void);
 void test_language(void);
 void test_assign(void);
 void test_comparison(void);
+void test_increment(void);
 void test_cycles(void);
 void test_function(void);
 void test_calculate(void);

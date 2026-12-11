@@ -13,8 +13,6 @@
 #include <azo/compiler/arithmetic.h>
 #include <azo/compiler/helpers.h>
 
-static uint8_t uint8_one = 1;
-
 static void
 compile_arithmetic_op (AZOCompilerContext *ctx, AZOCode *code, unsigned int use_typed, unsigned int typed_op, unsigned int generic_op, unsigned int type, const AZONode *expr)
 {
@@ -134,94 +132,24 @@ azo_compiler_compile_tilde (AZOCompiler *comp, AZOCompilerContext *ctx, const AZ
 	return 1;
 }
 
+/* Increment/decrement: the INCREMENT/DECREMENT opcode computes value ± 1 like
+ * ADD/SUBTRACT with the int32 literal 1 and converts the result back to the
+ * value's own type, so the value keeps its type and the same overflow and
+ * non-finite handling as an assignment back to the lvalue */
 unsigned int
 azo_compiler_compile_increment (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *lhs, const AZONode *expr, AZOSource *src)
 {
-	unsigned int lhs_type_lt_min, lhs_type_gt_max;
-	unsigned int types_equal;
-	unsigned int finished;
-	AZOCode *code = &ctx->frame->code;
-
 	/* Stack: LHS RHS */
 	if (!azo_compiler_compile_expression (comp, ctx, lhs, src)) return 0;
-	azo_code_compile_type_is_in_range (ctx, code, 0, AZ_TYPE_INT8, AZ_TYPE_COMPLEX_DOUBLE, expr, &lhs_type_lt_min, &lhs_type_gt_max);
-
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_INT8, (const AZValue *) &uint8_one, expr);
-	ctx->n_stack += 1;
-
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_EQUAL_TYPED (code, AZ_TYPE_UINT32, expr);
-	ctx->n_stack -= 1;
-	types_equal = azo_code_write_JMP32 (code, JMP_32_IF, 0, expr);
-	ctx->n_stack -= 1;
-	/* Promote RHS */
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_PROMOTE (code, 1, expr);
-	ctx->n_stack -= 1;
-	/* Types_equal */
-	azo_code_update_JMP32 (code, types_equal);
-
-	azo_code_write_ic (code, AZO_TC_ADD, expr);
-	ctx->n_stack -= 1;
-	finished = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-
-	/* Invalid_type */
-	azo_code_update_JMP32 (code, lhs_type_lt_min);
-	azo_code_update_JMP32 (code, lhs_type_gt_max);
-	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_INVALID_TYPE, expr);
-
-	/* finished */
-	azo_code_update_JMP32 (code, finished);
-
+	azo_code_write_ic (&ctx->frame->code, AZO_TC_INCREMENT, expr);
 	return 1;
 }
 
 unsigned int
 azo_compiler_compile_decrement (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *lhs, const AZONode *expr, AZOSource *src)
 {
-	unsigned int lhs_type_lt_min, lhs_type_gt_max;
-	unsigned int types_equal;
-	unsigned int finished;
-	AZOCode *code = &ctx->frame->code;
-
 	/* Stack: LHS RHS */
 	if (!azo_compiler_compile_expression (comp, ctx, lhs, src)) return 0;
-	azo_code_compile_type_is_in_range (ctx, code, 0, AZ_TYPE_INT8, AZ_TYPE_COMPLEX_DOUBLE, expr, &lhs_type_lt_min, &lhs_type_gt_max);
-
-	azo_code_write_PUSH_IMMEDIATE (code, AZ_TYPE_INT8, (const AZValue *) &uint8_one, expr);
-	ctx->n_stack += 1;
-
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_EQUAL_TYPED (code, AZ_TYPE_UINT32, expr);
-	ctx->n_stack -= 1;
-	types_equal = azo_code_write_JMP32 (code, JMP_32_IF, 0, expr);
-	ctx->n_stack -= 1;
-	/* Promote RHS */
-	azo_code_write_TYPE_OF (code, 1, expr);
-	ctx->n_stack += 1;
-	azo_code_write_PROMOTE (code, 1, expr);
-	ctx->n_stack -= 1;
-	/* Types_equal */
-	azo_code_update_JMP32 (code, types_equal);
-
-	azo_code_write_ic (code, AZO_TC_SUBTRACT, expr);
-	ctx->n_stack -= 1;
-	finished = azo_code_write_JMP32 (code, JMP_32, 0, expr);
-
-	/* Invalid_type */
-	azo_code_update_JMP32 (code, lhs_type_lt_min);
-	azo_code_update_JMP32 (code, lhs_type_gt_max);
-	azo_code_write_EXCEPTION (code, AZ_EXCEPTION_INVALID_TYPE, expr);
-
-	/* finished */
-	azo_code_update_JMP32 (code, finished);
-
+	azo_code_write_ic (&ctx->frame->code, AZO_TC_DECREMENT, expr);
 	return 1;
 }

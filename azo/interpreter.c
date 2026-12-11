@@ -1375,6 +1375,48 @@ interpret_SUBTRACT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t
 	return interpret_binary_calculate (intr, ictx, ip, AZO_TERM_ARITHMETIC_MINUS);
 }
 
+/* Increment/decrement: [value] -> [value ± 1] preserving the value's own type.
+ * The operation computes exactly like ADD/SUBTRACT with the int32 literal 1
+ * and then converts the promoted result back to the operand type, so small
+ * integer types, overflow and non-finite are handled the same way as in
+ * assignment (x = x + 1) - and the type of a typed lvalue never changes
+ * behind its back */
+static const unsigned char *
+interpret_INCREMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(1);
+	unsigned int type = azo_stack_type_bw (&intr->stack, 0);
+	const AZValue *val = azo_stack_value_bw (&intr->stack, 0);
+	AZValue one;
+	one.int32_v = 1;
+	AZValue result;
+	unsigned int result_type;
+	unsigned int flags = 0;
+	unsigned int mode = (intr->flags & AZO_INTR_FLAG_WRAP) ? AZO_CALCULATE_MODE_WRAP : AZO_CALCULATE_MODE_SATURATE;
+	unsigned int operation = (ip[0] == AZO_TC_INCREMENT) ? AZO_TERM_ARITHMETIC_PLUS : AZO_TERM_ARITHMETIC_MINUS;
+	unsigned int result_code = azo_calculate_binary (mode, type, val, AZ_TYPE_INT32, &one, operation, &result_type, &result, &flags);
+	if (result_code == AZO_CALCULATE_INVALID_TYPE) EXCEPTION_THROW (AZ_EXCEPTION_INVALID_TYPE);
+	/* Convert the promoted result back to the value's own type */
+	if (result_type != type) {
+		unsigned int cflags = 0;
+		result_code = azo_calculate_convert (mode, type, result_type, &result, &result, &cflags);
+		if (result_code == AZO_CALCULATE_INVALID_TYPE) EXCEPTION_THROW (AZ_EXCEPTION_INVALID_TYPE);
+		flags |= cflags;
+	}
+	if (flags & AZO_CALCULATE_FLAG_MAGNITUDE) {
+		EXCEPTION_THROW_MASKED(AZO_EXCEPTION_CHANGE_OF_MAGNITUDE, AZO_INTR_CHANGE_OF_MAGNITUDE_MASK);
+	}
+	if (flags & AZO_CALCULATE_FLAG_OVERFLOW) {
+		EXCEPTION_THROW_MASKED(AZO_EXCEPTION_INTEGER_OVERFLOW, AZO_INTR_INTEGER_OVERFLOW_MASK);
+	}
+	if (flags & AZO_CALCULATE_FLAG_NON_FINITE) {
+		EXCEPTION_THROW_MASKED(AZO_EXCEPTION_NOT_FINITE, AZO_INTR_NOT_FINITE_MASK);
+	}
+	azo_stack_pop (&intr->stack, 1);
+	azo_stack_push_value (&intr->stack, AZ_IMPL_FROM_TYPE (type), &result);
+	return ip + 1;
+}
+
 static const uint8_t *
 interpret_MULTIPLY_TYPED (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const uint8_t *ip)
 {
@@ -2396,6 +2438,10 @@ switch (*ip) {
 			break;
 		case AZO_TC_MODULO:
 			ip = interpret_MODULO (intr, ictx, ip);
+			break;
+		case AZO_TC_INCREMENT:
+		case AZO_TC_DECREMENT:
+			ip = interpret_INCREMENT (intr, ictx, ip);
 			break;
 		case AZO_TC_BITWISE_AND:
 			ip = interpret_BITWISE_AND (intr, ictx, ip);

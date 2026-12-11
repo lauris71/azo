@@ -611,6 +611,13 @@ Suffix_arithmetic:
   LValue ++
   LValue --
 
+# ++ / -- increment or decrement the lvalue by one, preserving the type of the
+# value (including small integer types - the operation is computed as x = x + 1
+# and the result converted back to the value's own type, so overflow is handled
+# the same way as in assignment). ++x returns the new value, x++ returns the old
+# one (and similarly for --). Operands that are not arithmetic (int8 through
+# complex double) throw InvalidType.
+
 Unary_operation:
   + Expression
   - Expression

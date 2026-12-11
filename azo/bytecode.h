@@ -249,6 +249,10 @@ enum {
 	AZO_TC_MULTIPLY,
 	AZO_TC_DIVIDE,
 	AZO_TC_MODULO,
+	/* Increment/decrement in the value's own type (like ADD/SUBTRACT with the
+	 * literal 1 followed by conversion back to the operand type) */
+	AZO_TC_INCREMENT,
+	AZO_TC_DECREMENT,
 	/* Allowed types integers */
 	AZO_TC_BITWISE_AND,
 	AZO_TC_BITWISE_OR,

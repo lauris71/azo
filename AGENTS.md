@@ -26,3 +26,8 @@ Non-trivial changes should be covered by tests.
 Code comments should explain why something is done, not how.
 
 Code should be readable - the ideal of 'self-commenting code' should be followed as much as possible.
+
+## Additional notes
+
+The unity test framework always reports 'test.c' as the failing source file - even if the actually failing test is in different source file. So the
+actual source has to be determined by test itself. Line number is correct.

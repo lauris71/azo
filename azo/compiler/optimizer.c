@@ -312,6 +312,14 @@ optimize_const_assign(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, AZ
 			/* Variable declaration is the only place where variable reference survives */
 			assert(name->term.type == AZO_TERM_VARIABLE);
 			AZONode *init = name->next;
+			/* The initializer may have side effects (e.g. x++ in y = x++) that
+			 * invalidate constants - tag_assigns finds them without substituting
+			 * constants into the initializer itself */
+			if (init) {
+				AZOVariableList *trashed = tag_assigns(opt, init, NULL);
+				vars = azo_var_list_remove_all(vars, trashed);
+				azo_var_list_free(trashed);
+			}
 			/* Only stack (local) variables are const-substitutable */
 			if (AZO_NODE_IS(name, AZO_TERM_VARIABLE, AZO_TERM_VARIABLE_LOCAL)) {
 				if (init && init->term.type == AZO_TERM_CONSTANT) {
