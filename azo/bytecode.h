@@ -438,6 +438,17 @@ enum {
 	/* WRITE_SET_ELEMENT */
 	/* Set, value - the value is popped from stack */
 	WRITE_SET_ELEMENT,
+
+	/* Iterator for cycle support */
+	/* GET_ITERATOR */
+	/* Collection -> Collection, Iterator, Boolean (has elements) */
+	AZO_TC_GET_ITERATOR,
+	/* GET_ELEMENT */
+	/* Collection, Iterator -> Collection, Iterator, Element */
+	AZO_TC_GET_ITERATOR_ELEMENT,
+	/* ITERATOR_NEXT */
+	/* Collection, Iterator -> Collection, Iterator', Boolean (more) */
+	AZO_TC_ITERATOR_NEXT,
 	AZO_TC_END
 };
 

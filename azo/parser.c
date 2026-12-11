@@ -2294,11 +2294,46 @@ parse_for (AZOParser *parser, AZOToken *token)
 	/* ( */
 	if (token->type != AZO_TOKEN_LEFT_PARENTHESIS) return AZO_PARSER_ERROR_SYNTAX;
 	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
-	/* Initialization */
-	unsigned int error = parse_multi_statement (parser, token, AZO_TOKEN_SEMICOLON, 0);
+	/* Iteration for (type x : expr) is recognized by a declaration whose next
+	 * token is ':' - parse the first step statement and look at the terminator */
+	unsigned int error = parse_step_statement (parser, token, -1, NULL);
 	if (error) return error;
+	if (AZO_TOKEN_IS_OPERATOR (token) && (AZO_TOKEN_OPERATOR_CODE (token) == AZO_OPERATOR_COLON)) {
+		/* Iteration - the header must be a declaration (for (x : expr) without a
+		 * type is not an iteration header) */
+		AZONode *decl = parser_peek_last (parser);
+		if (!decl || (decl->term.type != AZO_TERM_DECLARATION_LIST)) return AZO_PARSER_ERROR_SYNTAX;
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_MINIMUM);
+		if (error) return error;
+		/* ) */
+		if (token->type == AZO_TOKEN_EOF) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		if (token->type != AZO_TOKEN_RIGHT_PARENTHESIS) return AZO_PARSER_ERROR_SYNTAX;
+		/* Statement/Block */
+		if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
+		error = parse_sentence (parser, token);
+		if (error) return error;
+		AZONode *block = parser_detach_last (parser);
+		AZONode *iterable = parser_detach_last (parser);
+		decl = parser_detach_last (parser);
+		AZONode *expr = azo_node_new_with_children (AZO_TERM_KEYWORD, AZO_KEYWORD_FOR, start, block->term.end, 3, decl, iterable, block);
+		parser_append (parser, expr);
+		return AZO_ERROR_NONE;
+	}
+	/* Classic for: the first statement is the initialization; handle comma
+	 * separated statements and require ';' */
+	if (token->type == AZO_TOKEN_COMMA) {
+		AZONode *group;
+		parser_wrap_last_in_statement_group (parser);
+		group = parser->current;
+		error = parse_remaining_multi_statement (parser, token, 0);
+		if (!error) group->term.end = parser_peek_last (parser)->term.end;
+		parser_pop (parser);
+		if (error) return error;
+	}
+	if (token->type != AZO_TOKEN_SEMICOLON) return AZO_PARSER_ERROR_SEMICOLON_MISSING;
 	if (!azo_tokenizer_get_next_token (&parser->tokenizer, token)) return AZO_PARSER_ERROR_UNEXPECTED_EOF;
-	/* Condition (the ';' was validated by parse_multi_statement) */
+	/* Condition (the ';' was validated above) */
 	if (token->type != AZO_TOKEN_SEMICOLON) {
 		error = azo_parser_parse_expression (parser, token, AZO_PRECEDENCE_MINIMUM);
 		if (error) return error;

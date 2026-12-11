@@ -206,19 +206,29 @@ static unsigned int
 resolve_for (AZOCompiler *comp, AZOResolveCtx *rctx, AZONode *expr)
 {
 	unsigned int result = 0;
+	/* Classic for has four children (init, cond, step, body), iteration for has
+	 * three (declaration, iterable, body) - the classic form is detected by the
+	 * presence of the fourth child */
+	unsigned int is_iteration = !expr->children->next->next->next;
 	AZONode *init = expr->children;
 	AZONode *test = init->next;
 	AZONode *step = test->next;
-	AZONode *content = step->next;
+	AZONode *content = is_iteration ? step : step->next;
 	/* for: create new scope */
 	azo_frame_push_scope (rctx->frame);
 	unsigned int lresult = azo_compiler_resolve_node (comp, rctx, init);
 	if (lresult) result = 1;
-	lresult = azo_compiler_resolve_node (comp, rctx, test);
-	if (lresult) result = 1;
-	if (resolve_check_boolean (comp, rctx, test)) result = 1;
-	lresult = azo_compiler_resolve_node (comp, rctx, step);
-	if (lresult) result = 1;
+	if (is_iteration) {
+		/* The iterable expression is resolved once, before the cycle */
+		lresult = azo_compiler_resolve_node (comp, rctx, test);
+		if (lresult) result = 1;
+	} else {
+		lresult = azo_compiler_resolve_node (comp, rctx, test);
+		if (lresult) result = 1;
+		if (resolve_check_boolean (comp, rctx, test)) result = 1;
+		lresult = azo_compiler_resolve_node (comp, rctx, step);
+		if (lresult) result = 1;
+	}
 	unsigned int flow_flags = rctx->flow_flags;
 	rctx->flow_flags = AZO_FLOW_BREAK_ABLE | AZO_FLOW_CONTINUE_ABLE;
 	lresult = azo_compiler_resolve_node (comp, rctx, content);

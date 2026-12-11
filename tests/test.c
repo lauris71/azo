@@ -545,6 +545,33 @@ test_cycles(void)
     TEST_ASSERT(test_program_noargs(ctx, "break;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
     TEST_ASSERT(test_program_noargs(ctx, "continue;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
     TEST_ASSERT(test_program_noargs(ctx, "int32 i = 0; if (i == 0) break; return i;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) != 0);
+    /* Iteration for sums the collection elements */
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (int32 x : {1, 2, 3, 4}) { r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(10, ret_val.int32_v);
+    /* Empty collection skips the body */
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 42; for (int32 x : {}) { r = 0; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(42, ret_val.int32_v);
+    /* The loop variable keeps its declared type */
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (int8 x : {1, 2, 3}) { r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(6, ret_val.int32_v);
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (any x : {1, 2, 3}) { r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(6, ret_val.int32_v);
+    /* Iteration over an any-typed collection and a map iterates the values */
+    TEST_ASSERT(test_program_noargs(ctx, "any l = {1, 2, 3, 4}; int32 r = 0; for (int32 x : l) { r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(10, ret_val.int32_v);
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (int32 x : {1:10, 2:20, 3:30}) { r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(60, ret_val.int32_v);
+    /* break and continue work in iteration for */
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (int32 x : {1, 2, 3, 4, 5}) { if (x > 3) break; r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(6, ret_val.int32_v);
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (int32 x : {1, 2, 3, 4, 5}) { if (x == 3) continue; r += x; } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(12, ret_val.int32_v);
+    /* Nested iteration cycles */
+    TEST_ASSERT(test_program_noargs(ctx, "int32 r = 0; for (int32 a : {1, 2}) { for (int32 b : {10, 20}) { r += a + b; } } return r;", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_INT(66, ret_val.int32_v);
+    /* Non-collection iterable throws INVALID_TYPE */
+    TEST_ASSERT(test_program_noargs(ctx, "for (int32 x : 42) { } return 0;\n", AZ_TYPE_INT32, &ret_impl, &ret_val) == 0);
+    TEST_ASSERT_EQUAL_UINT32(AZ_EXCEPTION_INVALID_TYPE, ctx->az_ctx.exc.type);
     azo_context_delete(ctx);
 }
 

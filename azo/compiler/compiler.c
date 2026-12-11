@@ -2065,9 +2065,96 @@ compile_cycle (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *node,
  *   + content
  */
 
+/* Iteration for (type x : collection) content
+ * The node has three children: the loop-variable declaration, the iterable
+ * expression and the body. The collection is kept on the stack together with
+ * the opaque iterator for the whole cycle; each pass gets the element, stores
+ * it into the loop variable slot, runs the body and advances the iterator */
+static unsigned int
+compile_iteration_for (AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr, AZOSource *src)
+{
+	AZOCode *code = &ctx->frame->code;
+	unsigned int n_stack = ctx->n_stack;
+	unsigned int break_chain = 0, continue_chain = 0;
+	unsigned int *saved_break_chain = ctx->break_chain;
+	unsigned int *saved_continue_chain = ctx->continue_chain;
+	unsigned int *saved_body_base = ctx->cycle_body_base;
+	unsigned int body_base = 0;
+	ctx->break_chain = &break_chain;
+	ctx->continue_chain = &continue_chain;
+	ctx->cycle_body_base = &body_base;
+
+	AZONode *decl = expr->children;
+	AZONode *iterable = decl->next;
+	AZONode *content = iterable->next;
+	/* The single loop-variable declaration: TYPE, then DECLARATION with the name */
+	AZONode *type = decl->children;
+	AZONode *single = type->next;
+	AZONode *name = single->children;
+	unsigned int loop_type = name->type;
+	unsigned int loop_pos = name->var_idx;
+	/* The loop variable slot is declared by the declaration - declare it (a
+	 * pure declaration pushes NONE into the slot) */
+	if (!compile_declaration (comp, ctx, decl, src)) return 0;
+	/* Push the iterable */
+	if (!azo_compiler_compile_expression (comp, ctx, iterable, src)) return 0;
+	/* [collection] -> [collection, iterator, has] */
+	azo_code_write_ic (code, AZO_TC_GET_ITERATOR, iterable);
+	ctx->n_stack += 2;
+	/* Skip the cycle entirely if the collection is empty */
+	unsigned int cycle_end = azo_code_write_JMP32 (code, JMP_32_IF_NOT, 0, iterable);
+	ctx->n_stack -= 1;
+	/* Cycle start: [collection, iterator] */
+	unsigned int cycle_begin = azo_frame_get_current_ip (ctx->frame);
+	/* [collection, iterator] -> [collection, iterator, element] */
+	azo_code_write_ic (code, AZO_TC_GET_ITERATOR_ELEMENT, iterable);
+	ctx->n_stack += 1;
+	/* Convert the element to the loop variable type and store into its slot */
+	if (loop_type && AZ_TYPE_IS_INTERFACE (loop_type)) {
+		azo_code_write_ic_u32 (code, AZO_TC_GET_INTERFACE_IMMEDIATE, loop_type, name);
+	} else if (loop_type && AZ_TYPE_IS_ARITHMETIC (loop_type)) {
+		azo_code_write_ic_u32 (code, AZO_TC_CONVERT_TYPE_ASSIGN, loop_type, name);
+	} else if (loop_type && (azo_type_assignment_classify (loop_type, 0) == AZO_ASSIGN_CHECK)) {
+		azo_code_write_ic_u32_u32 (code, AZO_TC_EXCEPTION_IF_NOT_ASSIGNABLE_IMMEDIATE, 0, loop_type, name);
+	}
+	/* Store into the frame slot, discarding the previous (declaration) value */
+	azo_code_write_ic_u32 (code, AZO_TC_EXCHANGE_FRAME, loop_pos, name);
+	azo_code_write_POP (code, 1, name);
+	ctx->n_stack -= 1;
+	/* Cycle content */
+	body_base = ctx->n_stack;
+	if (!compile_sentence (comp, ctx, content, src)) return 0;
+	/* continue jumps here: advance the iterator */
+	compiler_update_jmp_chain (comp, ctx, *ctx->continue_chain);
+	/* [collection, iterator] -> [collection, iterator, more] */
+	azo_code_write_ic (code, AZO_TC_ITERATOR_NEXT, content);
+	ctx->n_stack += 1;
+	/* Jump back while elements remain */
+	azo_code_write_JMP32 (code, JMP_32_IF, cycle_begin, NULL);
+	ctx->n_stack -= 1;
+	/* Cycle end: drop the collection and iterator */
+	azo_code_update_JMP32 (code, cycle_end);
+	compiler_update_jmp_chain (comp, ctx, *ctx->break_chain);
+	azo_code_write_POP (code, 2, expr);
+	ctx->n_stack -= 2;
+	ctx->break_chain = saved_break_chain;
+	ctx->continue_chain = saved_continue_chain;
+	ctx->cycle_body_base = saved_body_base;
+	if (ctx->n_stack > n_stack) {
+		azo_code_write_POP (code, ctx->n_stack - n_stack, expr);
+		ctx->n_stack = n_stack;
+	}
+	return 1;
+}
+
 static unsigned int
 compile_for(AZOCompiler *comp, AZOCompilerContext *ctx, const AZONode *expr, AZOSource *src)
 {
+	/* The classic for has four children (init, cond, step, body), the iteration
+	 * for has three (declaration, iterable, body) */
+	if (!expr->children->next->next->next) {
+		return compile_iteration_for (comp, ctx, expr, src);
+	}
 	AZONode *init, *test, *step, *content;
 	init = expr->children;
 	test = init->next;

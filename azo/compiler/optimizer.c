@@ -182,23 +182,33 @@ optimize_const_assign_block (AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *n
 	return optimize_const_assign_defers (opt, ctx, node->children, vars);
 }
 
+/* Classic for has four children (init, cond, step, body), iteration for has
+ * three (declaration, iterable, body) */
+static int
+is_iteration_for (const AZONode *node)
+{
+	return !node->children->next->next->next;
+}
+
 static AZOVariableList *
 optimize_const_assign(AZOOptimizer *opt, AZOOptimizerCtx *ctx, AZONode *node, AZOVariableList *vars)
 {
 	switch(node->term.type) {
 		case AZO_TERM_KEYWORD:
 			if (node->term.subtype == AZO_KEYWORD_FOR) {
+				/* Classic for: init, cond, step, body; iteration for: declaration,
+				 * iterable, body - detected by the presence of the fourth child */
 				AZONode *init = node->children;
 				AZONode *cond = init->next;
 				AZONode *step = cond->next;
-				AZONode *body = step->next;
+				AZONode *body = is_iteration_for(node) ? step : step->next;
 
-				/* Process init with parent list */
+				/* Process init (or the iteration declaration) with parent list */
 				vars = optimize_const_assign(opt, ctx, init, vars);
 
 				/* Changed list of cond, step and body */
 				AZOVariableList *trashed = tag_assigns(opt, cond, NULL);
-				trashed = tag_assigns(opt, step, trashed);
+				if (!is_iteration_for(node)) trashed = tag_assigns(opt, step, trashed);
 				trashed = tag_assigns(opt, body, trashed);
 
 				/* Remove trashed from vars */

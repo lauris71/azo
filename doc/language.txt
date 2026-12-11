@@ -132,6 +132,23 @@ Empty_statement:
 
 For_statement:
   for (Multi_statement ; [Expression] ; Silent_multi_statement) Sentence
+  for (Type NAME : Expression) Sentence
+
+# The first form is the classic for cycle (initialization; condition; step).
+# The second form iterates over a collection: NAME is declared with the given
+# type and bound to each element of Expression in turn. The parser represents
+# the classic form as a for node with four children (init, cond, step, body)
+# and the iteration form as a for node with three children (declaration,
+# iterable expression, body).
+#
+# Iteration is driven by the collection interface's iterator protocol
+# (getIterator / iteratorNext / getElement): the compiler keeps the collection
+# and the opaque iterator on the stack for the whole cycle, stores each element
+# into the loop variable (converting it to the declared type like an
+# assignment) and advances the iterator at the end of each pass. An empty
+# collection skips the body; a non-collection iterable throws InvalidType;
+# break/continue behave as in the classic for. The loop variable is scoped to
+# the for statement, as in the classic form.
 
 While_statement:
   while (Expression) Sentence

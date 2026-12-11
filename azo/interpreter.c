@@ -1838,6 +1838,86 @@ interpret_WRITE_MAP_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, cons
 	return ip + 1;
 }
 
+/* Iterator for cycle support
+ * GET_ITERATOR
+ * [collection] -> [collection, iterator, has-elements]
+ * The collection value (naked or boxed interface) is normalized to the collection
+ * interface; an empty collection yields a NONE iterator */
+static const unsigned char *
+interpret_GET_ITERATOR (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(1);
+	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 0);
+	if (!obj_impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
+	}
+	void *obj_inst = azo_stack_instance_bw (&intr->stack, 0);
+	void *coll_inst;
+	const AZImplementation *coll_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_COLLECTION, &coll_inst);
+	if (!coll_iface) {
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	}
+	AZValue iter = {0};
+	const AZImplementation *iter_impl = az_collection_get_iterator ((AZCollectionImplementation *) coll_iface, (AZCollection *) coll_inst, &iter);
+	azo_stack_push_value (&intr->stack, iter_impl, &iter);
+	AZValue has;
+	has.boolean_v = (iter_impl != NULL);
+	azo_stack_push_value (&intr->stack, AZ_IMPL_FROM_TYPE(AZ_TYPE_BOOLEAN), &has);
+	return ip + 1;
+}
+
+/* GET_ITERATOR_ELEMENT
+ * [collection, iterator] -> [collection, iterator, element]
+ * The element is left on the stack; the collection and iterator are kept for the
+ * following ITERATOR_NEXT */
+static const unsigned char *
+interpret_GET_ITERATOR_ELEMENT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(2);
+	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 1);
+	const AZImplementation *iter_impl = azo_stack_impl_bw (&intr->stack, 0);
+	if (!obj_impl || !iter_impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
+	}
+	void *obj_inst = azo_stack_instance_bw (&intr->stack, 1);
+	void *coll_inst;
+	const AZImplementation *coll_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_COLLECTION, &coll_inst);
+	if (!coll_iface) {
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	}
+	AZOValue64 val = {0};
+	const AZImplementation *val_impl = az_collection_get_element ((AZCollectionImplementation *) coll_iface, (AZCollection *) coll_inst,
+		azo_stack_value_bw (&intr->stack, 0), &val.v.value, 64);
+	azo_stack_push_value_transfer (&intr->stack, val_impl, &val.v);
+	return ip + 1;
+}
+
+/* ITERATOR_NEXT
+ * [collection, iterator] -> [collection, iterator', more]
+ * The iterator is advanced in place; the boolean says whether elements remain */
+static const unsigned char *
+interpret_ITERATOR_NEXT (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
+{
+	CHECK_UNDERFLOW(2);
+	const AZImplementation *obj_impl = azo_stack_impl_bw (&intr->stack, 1);
+	const AZImplementation *iter_impl = azo_stack_impl_bw (&intr->stack, 0);
+	if (!obj_impl || !iter_impl) {
+		EXCEPTION_THROW(AZ_EXCEPTION_NULL_DEREFERENCE);
+	}
+	void *obj_inst = azo_stack_instance_bw (&intr->stack, 1);
+	void *coll_inst;
+	const AZImplementation *coll_iface = az_instance_get_interface (obj_impl, obj_inst, AZ_TYPE_COLLECTION, &coll_inst);
+	if (!coll_iface) {
+		EXCEPTION_THROW(AZ_EXCEPTION_INVALID_TYPE);
+	}
+	const AZImplementation *more_impl = az_collection_iterator_next ((AZCollectionImplementation *) coll_iface, (AZCollection *) coll_inst,
+		azo_stack_value_bw (&intr->stack, 0));
+	AZValue more;
+	more.boolean_v = (more_impl != NULL);
+	azo_stack_push_value (&intr->stack, AZ_IMPL_FROM_TYPE(AZ_TYPE_BOOLEAN), &more);
+	return ip + 1;
+}
+
 static const unsigned char *
 interpret_NEW_SET (AZOInterpreter *intr, AZOInterpreterCtx *ictx, const unsigned char *ip)
 {
@@ -2499,6 +2579,15 @@ switch (*ip) {
 			break;
 		case WRITE_SET_ELEMENT:
 			ip = interpret_WRITE_SET_ELEMENT (intr, ictx, ip);
+			break;
+		case AZO_TC_GET_ITERATOR:
+			ip = interpret_GET_ITERATOR (intr, ictx, ip);
+			break;
+		case AZO_TC_GET_ITERATOR_ELEMENT:
+			ip = interpret_GET_ITERATOR_ELEMENT (intr, ictx, ip);
+			break;
+		case AZO_TC_ITERATOR_NEXT:
+			ip = interpret_ITERATOR_NEXT (intr, ictx, ip);
 			break;
 		case SET_MEMBER_PROPERTY:
 			ip = interpret_SET_MEMBER_PROPERTY (intr, ictx, ip);

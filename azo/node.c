@@ -577,14 +577,25 @@ print_sentence (AZONode *expr, FILE *ofs)
 	case AZO_TERM_KEYWORD:
 		switch (expr->term.subtype) {
 		case AZO_KEYWORD_FOR:
-			fprintf (ofs, "for (");
-			azo_node_print (expr->children, ofs);
-			fprintf (ofs, ";");
-			azo_node_print (expr->children->next, ofs);
-			fprintf (ofs, ";");
-			azo_node_print (expr->children->next->next, ofs);
-			fprintf (ofs, ") ");
-			azo_node_print (expr->children->next->next->next, ofs);
+			if (expr->children->next->next->next) {
+				/* Classic for: init; cond; step body */
+				fprintf (ofs, "for (");
+				azo_node_print (expr->children, ofs);
+				fprintf (ofs, ";");
+				azo_node_print (expr->children->next, ofs);
+				fprintf (ofs, ";");
+				azo_node_print (expr->children->next->next, ofs);
+				fprintf (ofs, ") ");
+				azo_node_print (expr->children->next->next->next, ofs);
+			} else {
+				/* Iteration for: type x : expr body */
+				fprintf (ofs, "for (");
+				azo_node_print (expr->children, ofs);
+				fprintf (ofs, " : ");
+				azo_node_print (expr->children->next, ofs);
+				fprintf (ofs, ") ");
+				azo_node_print (expr->children->next->next, ofs);
+			}
 			fprintf (ofs, "\n");
 			break;
 		case AZO_KEYWORD_WHILE:
